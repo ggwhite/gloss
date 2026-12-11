@@ -39,6 +39,14 @@ public struct VocabEntry: Equatable, Hashable, Codable, Identifiable, Sendable {
 
     public var id: String { word }
 
+    /// False for a row that is not one word or phrase to type: a comparison (`consequence vs result`),
+    /// alternatives (`active / operating`) or a pattern with a gap (`get ... ready`).
+    /// The Words page still lists these rows; the quiz skips them.
+    public var isQuizzable: Bool {
+        let w = " \(word.lowercased()) "
+        return !["/", "／", " vs ", " vs. ", "…", "..."].contains { w.contains($0) }
+    }
+
     public init(word: String, typed: String = "", meaning: String = "", hint: String = "", count: Int = 1, deck: Deck = .spelling) {
         self.word = word
         self.typed = typed
@@ -103,10 +111,13 @@ public enum VocabParser {
         )
     }
 
-    /// The answer cell: Markdown removed and question marks dropped.
+    /// The answer cell: Markdown removed, question marks dropped, and every `(…)` part dropped:
+    /// `material(s)` is `material`, `aim (for)` is `aim`. Parentheses hold an optional ending or context,
+    /// never letters to type.
     public static func cleanAnswer(_ raw: String) -> String {
         let stripped = Markdown.strip(raw).replacingOccurrences(of: "?", with: "")
             .replacingOccurrences(of: "？", with: "")
+            .replacingOccurrences(of: #"[(（][^()（）]*[)）]"#, with: " ", options: .regularExpression)
         return Markdown.collapseWhitespace(stripped)
     }
 

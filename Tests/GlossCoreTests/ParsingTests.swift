@@ -38,6 +38,25 @@ final class TableParsingTests: XCTestCase {
         XCTAssertEqual(deck.map(\.word), ["blorpify", "zintle", "frannock", "wib dazzle", "quorvant"])
     }
 
+    func testParenthesesAreDroppedFromTheAnswer() {
+        XCTAssertEqual(VocabParser.cleanAnswer("material(s)"), "material")
+        XCTAssertEqual(VocabParser.cleanAnswer("aim (for)"), "aim")
+        XCTAssertEqual(VocabParser.cleanAnswer("open (a terminal) now"), "open now")
+        XCTAssertEqual(VocabParser.cleanAnswer("need to（+動詞）"), "need to")
+    }
+
+    func testComparisonsAndAlternativesAreNotQuizzed() {
+        let notWords = ["consequence vs result", "active / operating", "hold／carry", "get ... ready", "publish … public"]
+        for w in notWords { XCTAssertFalse(VocabEntry(word: w).isQuizzable, w) }
+        for w in ["material", "back up", "long-form video", "children's song"] {
+            XCTAssertTrue(VocabEntry(word: w).isQuizzable, w)
+        }
+        var snap = VaultSnapshot()
+        snap.decks[.asked] = [VocabEntry(word: "consequence vs result", deck: .asked), VocabEntry(word: "material", deck: .asked)]
+        XCTAssertEqual(snap.quizCards(for: [.asked]).map(\.word), ["material"])
+        XCTAssertEqual(snap.entries(for: [.asked]).count, 2, "the Words page still lists every row")
+    }
+
     func testBoldAndBackticksAreStripped() {
         let deck = VocabParser.parse(fixture, deck: .spelling)
         XCTAssertEqual(deck[0].word, "blorpify")

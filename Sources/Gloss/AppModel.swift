@@ -84,7 +84,7 @@ final class AppModel: ObservableObject {
 
     var scheduler: LeitnerScheduler { LeitnerScheduler(calendar: calendar) }
     var today: Day { Day(now(), calendar: calendar) }
-    var entries: [VocabEntry] { snapshot.entries(for: settings.decks) }
+    var entries: [VocabEntry] { snapshot.quizCards(for: settings.decks) }
     var resolvedVaultPath: String { Vault.resolve(settings.vaultPath).path }
 
     // MARK: Vault

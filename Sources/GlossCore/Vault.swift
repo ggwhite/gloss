@@ -15,6 +15,11 @@ public struct VaultSnapshot: Equatable, Sendable {
         return Deck.allCases.filter(decks.contains).flatMap { self.decks[$0] ?? [] }
             .filter { seen.insert($0.word.lowercased()).inserted }
     }
+
+    /// The cards to quiz: `entries(for:)` without the rows that are not one word or phrase.
+    public func quizCards(for decks: Set<Deck>) -> [VocabEntry] {
+        entries(for: decks).filter(\.isQuizzable)
+    }
 }
 
 public enum Vault {
