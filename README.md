@@ -239,6 +239,7 @@ GLOSS_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter GlossBench
 | `Sources/GlossCore` | parsing, Leitner scheduling, answer checking, stats, practice — no UI, unit-tested |
 | `Sources/Gloss` | the SwiftUI app: menu bar, window, quiz, glass, motion, hotkeys, `claude` runner |
 | `Tests/GlossCoreTests` | XCTest suites with made-up fixtures |
+| `Tests/GlossTests` | tests for the app's saved settings |
 | `Tests/GlossBenchmarks` | benchmarks, skipped unless `GLOSS_BENCH=1` |
 | `assets/` | README banner and animations |
 

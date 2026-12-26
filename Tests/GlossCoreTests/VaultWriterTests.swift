@@ -135,6 +135,20 @@ final class VaultWriterTests: XCTestCase {
         XCTAssertEqual(report.skipped, 4)
     }
 
+    func testKeepsTheByteOrderMark() throws {
+        try write("\u{FEFF}# 單字\n\n" + DemoDeck.markdown, to: vocabURL)
+        let report = VaultWriter.save(result([item("flumberance", "flumbrance", "", "拼字")]), root: root, day: day)
+        XCTAssertEqual(report.vocabChanged, 1)
+        XCTAssertEqual(try Data(contentsOf: vocabURL).prefix(3), Data([0xEF, 0xBB, 0xBF]))
+    }
+
+    /// A link from 錯誤紀錄 back to the vault lists 單字.md twice.
+    func testMistakesFolderLinkedToTheVaultItself() throws {
+        try write(DemoDeck.markdown, to: vocabURL)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(Vault.mistakesFolder), withDestinationURL: root)
+        XCTAssertEqual(Vault.load(path: root.path).decks[.spelling]?.count, 5)
+    }
+
     func testMissingVaultFolderWritesNothing() {
         let gone = root.appendingPathComponent("not-here")
         let report = VaultWriter.save(result([item("he go", "he goes", "第三人稱單數", "動詞形式")]), root: gone, day: day)

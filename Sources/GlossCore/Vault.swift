@@ -51,11 +51,13 @@ public enum Vault {
         let folder = root.appendingPathComponent(mistakesFolder).resolvingSymlinksInPath().path
         let notes = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".md") }
         let files = [root.appendingPathComponent(vocabFile).path] + notes.map { "\(folder)/\($0)" }
-        return Dictionary(uniqueKeysWithValues: files.compactMap { file in
+        let stamps: [(String, Stamp)] = files.compactMap { file in
             var s = stat()
             guard stat(file, &s) == 0 else { return nil }
             return (file, Stamp(seconds: s.st_mtimespec.tv_sec, nanoseconds: s.st_mtimespec.tv_nsec, size: s.st_size))
-        })
+        }
+        // 單字.md is listed twice when 錯誤紀錄 is a link to the vault itself.
+        return Dictionary(stamps) { first, _ in first }
     }
 }
 

@@ -253,7 +253,9 @@ public enum VaultWriter {
     /// Reads 單字.md right before changing it, then puts the new version in its place.
     private static func update(_ url: URL, with changes: [VocabEditor.Change]) throws {
         guard let data = try? Data(contentsOf: url) else { throw NoteFailure(message: "could not read it") }
-        guard let text = String(data: data, encoding: .utf8) else { throw NoteFailure(message: "it is not valid UTF-8") }
+        // `String(data:encoding:)` would drop a byte order mark, and the file would lose it.
+        let text = String(decoding: data, as: UTF8.self)
+        guard Data(text.utf8) == data else { throw NoteFailure(message: "it is not valid UTF-8") }
         let updated = try VocabEditor.apply(changes, to: text).get()
         if updated != text { try replaceAtomically(url, with: Data(updated.utf8)) }
     }

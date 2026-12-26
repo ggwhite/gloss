@@ -3,6 +3,7 @@ import Foundation
 import GlossCore
 
 /// A setting saved in UserDefaults under `key`; the value given in code is the default.
+/// Not for optional values: a missing one would look like a saved nil.
 @propertyWrapper
 struct Saved<Value: Codable> {
     private let key: String
@@ -43,7 +44,6 @@ final class AppSettings: ObservableObject {
 
     @Saved("nudge.on") var nudgesOn = true
     @Saved("nudge.minutes") var nudgeMinutes = 60
-    @Saved("nudge.last") var lastNudge: Date? = nil
     @Saved("quiet.start") var quietStart = QuietHours.default.start
     @Saved("quiet.end") var quietEnd = QuietHours.default.end
 
@@ -71,6 +71,12 @@ final class AppSettings: ObservableObject {
         Set([spellingDeck ? .spelling : nil, usageDeck ? .usage : nil, askedDeck ? .asked : nil].compactMap { $0 })
     }
 
+    /// Not `@Saved`: a reminder is not a settings change, which would start the quiz again.
+    var lastNudge: Date? {
+        get { defaults.object(forKey: "nudge.last") as? Date }
+        set { defaults.set(newValue, forKey: "nudge.last") }
+    }
+
     var quietHours: QuietHours { QuietHours(start: quietStart, end: quietEnd) }
 
     /// The setting now, and again after each change.
@@ -88,7 +94,7 @@ final class AppSettings: ObservableObject {
         return value
     }
 
-    /// Text, numbers, switches and dates are saved as they are, everything else as JSON.
+    /// Text, numbers and switches are saved as they are, everything else as JSON.
     fileprivate func save<Value: Codable>(_ value: Value, for key: String) {
         objectWillChange.send()
         values[key] = value
