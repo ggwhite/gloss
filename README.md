@@ -228,11 +228,18 @@ Developer options:
 
 All of them use a built-in deck of **made-up words** and never touch your vault or saved progress.
 
+Benchmarks for the paths a person waits for (made-up notes; `GLOSS_BENCH_VAULT=<folder>` uses a copy of your own):
+
+```sh
+GLOSS_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter GlossBenchmarks
+```
+
 | Folder | What |
 |---|---|
 | `Sources/GlossCore` | parsing, Leitner scheduling, answer checking, stats, practice — no UI, unit-tested |
 | `Sources/Gloss` | the SwiftUI app: menu bar, window, quiz, glass, motion, hotkeys, `claude` runner |
 | `Tests/GlossCoreTests` | XCTest suites with made-up fixtures |
+| `Tests/GlossBenchmarks` | benchmarks, skipped unless `GLOSS_BENCH=1` |
 | `assets/` | README banner and animations |
 
 ## 🚀 Release

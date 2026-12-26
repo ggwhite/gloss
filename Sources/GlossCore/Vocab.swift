@@ -9,16 +9,9 @@ public enum Deck: String, Codable, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
     public var headingPrefix: String {
         switch self {
-        case .spelling: return "## 拼字"
-        case .usage: return "## 用字"
-        case .asked: return "## 問過的字"
-        }
-    }
-    public var title: String {
-        switch self {
-        case .spelling: return "Spelling (拼字)"
-        case .usage: return "Word choice (用字)"
-        case .asked: return "New words (問過的字)"
+        case .spelling: "## 拼字"
+        case .usage: "## 用字"
+        case .asked: "## 問過的字"
         }
     }
 }

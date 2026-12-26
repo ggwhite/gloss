@@ -51,6 +51,11 @@ struct PopoverWindowShaper: NSViewRepresentable {
     }
 }
 
+private struct PopoverHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 /// Measures the content, then hands its height to the window shaper.
 private struct PopoverChrome: ViewModifier {
     @State private var height: CGFloat = 0
@@ -58,7 +63,10 @@ private struct PopoverChrome: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.popoverRadius, style: .continuous)
         content
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+            .background(GeometryReader { g in Color.clear.preference(key: PopoverHeightKey.self, value: g.size.height) })
+            .onPreferenceChange(PopoverHeightKey.self) { h in
+                if abs(h - height) > 0.5 { height = h }
+            }
             .background(AnimatedWash().clipShape(shape))
             .clipShape(shape)
             .overlay(shape.stroke(.down(.white.opacity(0.28), .white.opacity(0.06)), lineWidth: 1))

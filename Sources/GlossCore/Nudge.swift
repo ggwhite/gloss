@@ -24,10 +24,6 @@ public struct QuietHours: Codable, Equatable, Sendable {
         if start < end { return m >= start && m < end }
         return m >= start || m < end
     }
-
-    public static func format(_ minutes: Int) -> String {
-        String(format: "%02d:%02d", minutes / 60, minutes % 60)
-    }
 }
 
 public enum NudgePolicy {

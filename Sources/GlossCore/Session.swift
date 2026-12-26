@@ -16,7 +16,8 @@ public final class QuizSession {
 
     public private(set) var queue: [VocabEntry]
     public private(set) var state: GlossState
-    public private(set) var lapsed: Set<String> = []
+    /// Words answered wrong in this session.
+    private var lapsed: Set<String> = []
     public private(set) var answeredCount = 0
     public private(set) var correctCount = 0
     public let scheduler: LeitnerScheduler
