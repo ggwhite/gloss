@@ -32,7 +32,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.appearance = Theme.darkAppearance
         router.showStats = { [weak self] in self?.open(.stats) }
         router.showSettings = { [weak self] in self?.open(.settings) }
-        router.showQuizWindow = { [weak self] in self?.open(.quiz) }
         router.fixEnglish = { [weak self] in self?.fix.trigger() }
         router.hotKeyLabel = { [weak self] in self?.settings.hotKey.display ?? "" }
         router.openHotKeyLabel = { [weak self] in self?.settings.openHotKey.display ?? "" }
@@ -48,32 +47,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         terminationSignal = term
 
         // Keep a Claude waiting so Fix My English and word look-ups answer in about 2 s.
-        Publishers.CombineLatest(settings.$claudeModel, settings.$keepClaudeReady)
-            .removeDuplicates { $0 == $1 }
+        settings.changes(of: \.claudeModel).combineLatest(settings.changes(of: \.keepClaudeReady))
             .sink { model, keep in
                 ClaudeRunner.model = model
                 ClaudeRunner.keepWarm = keep
-                ClaudePrewarm.schedule()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { ClaudeRunner.prewarm() }
             }
             .store(in: &bag)
 
         notifier.onOpen = { [weak self] in self?.open(.quiz) }
         notifier.setUp()
 
-        settings.$dockWhileOpen.removeDuplicates().dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { self?.setInAppSwitcher(self?.mainWindow?.isVisible ?? false) }
-            }
+        settings.changes(of: \.dockWhileOpen).dropFirst()
+            .sink { [weak self] _ in self?.setInAppSwitcher(self?.mainWindow?.isVisible ?? false) }
             .store(in: &bag)
-                settings.$hotKey.removeDuplicates()
+        settings.changes(of: \.hotKey)
             .sink { combo in HotKeyCenter.shared.register(.fixEnglish, combo) { [weak self] in self?.fix.trigger() } }
             .store(in: &bag)
-        settings.$openHotKey.removeDuplicates()
+        settings.changes(of: \.openHotKey)
             .sink { combo in HotKeyCenter.shared.register(.openMenu, combo) { [weak self] in self?.toggleOverview() } }
             .store(in: &bag)
 
         watcher.watch(Vault.resolve(settings.vaultPath))
-        settings.$vaultPath.removeDuplicates().dropFirst()
+        settings.changes(of: \.vaultPath).dropFirst()
             .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
             .sink { [weak self] path in self?.watcher.watch(Vault.resolve(path)) }
             .store(in: &bag)
@@ -147,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .tint(Theme.accent)
                 .background(AnimatedWash().ignoresSafeArea())
                 .trackWindowVisibility()
-                .background(WindowGlassBackground(material: .hudWindow).ignoresSafeArea())
+                .background(WindowGlassBackground().ignoresSafeArea())
             let host = NSHostingController(rootView: root)
             host.sizingOptions = [.minSize]
             window = NSWindow(contentViewController: host)

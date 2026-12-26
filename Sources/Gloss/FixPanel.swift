@@ -2,7 +2,7 @@ import AppKit
 import GlossCore
 import SwiftUI
 
-/// The state of the floating fix-my-English panel.
+/// The state of Fix My English: the floating panel and the window's page each have one.
 @MainActor
 final class FixModel: ObservableObject {
     enum Phase: Equatable {
@@ -15,40 +15,91 @@ final class FixModel: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var copied: String?
     /// The result of saving the mistakes to the vault; nil when nothing was saved.
-    @Published var saveStatus: String?
-    @Published var saveWarning = false
+    @Published private(set) var saved: VaultSaveReport?
 
-    /// Saves the mistakes of the shown result when the setting is on, then shows the status line.
-    func saveToVault(_ result: FixResult, settings: AppSettings?) async {
-        saveStatus = nil
-        saveWarning = false
-        guard let report = await FixVaultSaver.save(result, settings: settings), !Task.isCancelled else { return }
-        saveStatus = report.summary
-        saveWarning = !report.warnings.isEmpty
+    /// Writes to the vault one save at a time. See MECHANICS.md.
+    private static let vaultQueue = DispatchQueue(label: "gloss.vault-writer")
+
+    func start(_ phase: Phase) {
+        self.phase = phase
+        copied = nil
+        saved = nil
     }
-}
 
-/// Runs `VaultWriter` one save at a time, off the main thread. See MECHANICS.md.
-enum FixVaultSaver {
-    private static let queue = DispatchQueue(label: "gloss.vault-writer")
-
-    @MainActor
-    static func save(_ result: FixResult, settings: AppSettings?) async -> VaultSaveReport? {
-        guard let settings, settings.saveFixMistakes, !result.mistakes.isEmpty else { return nil }
-        let root = Vault.resolve(settings.vaultPath)
-        let day = Day(Date(), calendar: .current)
-        return await withCheckedContinuation { done in
-            queue.async { done.resume(returning: VaultWriter.save(result, root: root, day: day)) }
+    /// Asks Claude to fix the text, then saves the mistakes to the vault when the setting is on.
+    func fix(_ text: String, settings: AppSettings) async {
+        start(.asking(text))
+        do {
+            let result = try await ClaudeRunner.fix(text)
+            guard !Task.isCancelled else { return }
+            phase = .done(text, result)
+            guard settings.saveFixMistakes, !result.mistakes.isEmpty else { return }
+            let root = Vault.resolve(settings.vaultPath)
+            let day = Day(Date(), calendar: .current)
+            let report = await withCheckedContinuation { done in
+                Self.vaultQueue.async { done.resume(returning: VaultWriter.save(result, root: root, day: day)) }
+            }
+            if !Task.isCancelled { saved = report }
+        } catch {
+            if !Task.isCancelled { phase = .failed(error.localizedDescription, needsPermission: false) }
         }
     }
 }
 
+/// Fix My English inside the window: type or paste text, press Fix.
+struct FixPage: View {
+    @EnvironmentObject var model: AppModel
+    @StateObject private var fix = FixModel()
+    @State private var text = ""
+    @State private var task: Task<Void, Never>?
+
+    private var input: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Fix My English").font(.system(size: 26, weight: .bold))
+            Text("Type or paste English here. In any other app, select text and press the shortcut instead.")
+                .font(.callout).foregroundStyle(.secondary)
+            ZStack(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("e.g. He go to the office every mornings.")
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5).padding(.vertical, 8)
+                }
+                TextEditor(text: $text)
+                    .scrollContentBackground(.hidden)
+                    .font(.system(size: 15))
+                    .frame(minHeight: 110)
+            }
+            .padding(12)
+            .glassCard(radius: 22, strength: 0.04)
+            HStack {
+                Spacer()
+                Button(action: run) { Label("Fix", systemImage: "wand.and.stars") }
+                    .buttonStyle(.mainPill)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(input.isEmpty)
+            }
+            FixView(model: fix, embedded: true, retry: run)
+        }
+        .page(width: 720)
+    }
+
+    private func run() {
+        guard !input.isEmpty else { return }
+        task?.cancel()
+        task = Task { await fix.fix(input, settings: model.settings) }
+    }
+}
+
+/// The text, its fixed versions and the mistakes, or what Gloss is waiting for.
 struct FixView: View {
     @ObservedObject var model: FixModel
     /// Inside the main window: no header, no own glass panel.
     var embedded = false
     var close: () -> Void = {}
     var retry: () -> Void = {}
+    @ObservedObject private var pronouncer = Pronouncer.shared
 
     var body: some View {
         if embedded {
@@ -71,66 +122,66 @@ struct FixView: View {
     }
 
     private var panelHeader: some View {
-            HStack(spacing: 10) {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .glass(Circle(), tint: Theme.violet, strength: 0.85)
-                Text("Fix my English").font(.system(size: 16, weight: .bold))
-                Spacer()
-                Button { close() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(GlassCircleStyle(size: 26))
-                    .keyboardShortcut(.cancelAction)
-            }
+        HStack(spacing: 10) {
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .glass(Circle(), tint: Theme.violet, strength: 0.85)
+            Text("Fix my English").font(.system(size: 16, weight: .bold))
+            Spacer()
+            Button(action: close) { Image(systemName: "xmark") }
+                .buttonStyle(GlassCircleStyle(size: 26))
+                .keyboardShortcut(.cancelAction)
+        }
     }
 
     @ViewBuilder private var phaseView: some View {
-            switch model.phase {
-            case .idle where embedded:
-                EmptyView()
-            case .idle, .copying:
-                ProgressView("Copying your selection…")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .glassCard(radius: 24, strength: 0.06)
-            case .asking(let original):
-                originalBox(original)
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Asking Claude… (up to \(Int(FixPrompt.timeout)) s)").foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 4)
-            case .done(let original, let result):
-                originalBox(original)
-                resultBox(title: "Fixed", text: result.fixed, tint: Theme.good).appearIn(delay: 0.05)
-                resultBox(title: "Shorter", text: result.short, tint: Theme.blue).appearIn(delay: 0.15)
-                mistakes(result.mistakes).appearIn(delay: 0.25)
-                if let status = model.saveStatus {
-                    Label(status, systemImage: model.saveWarning ? "exclamationmark.triangle.fill" : "tray.and.arrow.down.fill")
-                        .font(.caption)
-                        .foregroundStyle(model.saveWarning ? Theme.warn : .secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 4)
-                }
-            case .failed(let message, let needsPermission):
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Theme.warn)
+        switch model.phase {
+        case .idle where embedded:
+            EmptyView()
+        case .idle, .copying:
+            ProgressView("Copying your selection…")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .glassCard(radius: 24, strength: 0.06)
+        case .asking(let original):
+            originalBox(original)
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Asking Claude… (up to \(Int(FixPrompt.timeout)) s)").foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 4)
+        case .done(let original, let result):
+            originalBox(original)
+            resultBox(title: "Fixed", text: result.fixed, tint: Theme.good).appearIn(delay: 0.05)
+            resultBox(title: "Shorter", text: result.short, tint: Theme.blue).appearIn(delay: 0.15)
+            mistakes(result.mistakes).appearIn(delay: 0.25)
+            if let saved = model.saved {
+                Label(saved.summary, systemImage: saved.warnings.isEmpty ? "tray.and.arrow.down.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(saved.warnings.isEmpty ? .secondary : Theme.warn)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                    .padding(14)
-                    .glassCard(radius: 24, tint: Theme.warn, strength: 0.1)
-                HStack {
-                    if needsPermission {
-                        Button("Open System Settings") { Permissions.openAccessibilitySettings() }
-                            .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true))
-                            .keyboardShortcut(.defaultAction)
-                    }
-                    Button("Try again") { retry() }
-                        .buttonStyle(GlassPillStyle())
-                }
+                    .padding(.horizontal, 4)
             }
+        case .failed(let message, let needsPermission):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.warn)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(14)
+                .glassCard(radius: 24, tint: Theme.warn, strength: 0.1)
+            HStack {
+                if needsPermission {
+                    Button("Open System Settings", action: Permissions.openAccessibilitySettings)
+                        .buttonStyle(.mainPill)
+                        .keyboardShortcut(.defaultAction)
+                }
+                Button("Try again", action: retry)
+                    .buttonStyle(.pill)
+            }
+        }
     }
 
     private func originalBox(_ text: String) -> some View {
@@ -151,7 +202,11 @@ struct FixView: View {
             HStack(spacing: 6) {
                 Text(title.uppercased()).font(.caption2.weight(.heavy)).kerning(0.8).foregroundStyle(tint)
                 Spacer()
-                ListenButton(text: text)
+                Button { pronouncer.say(text) } label: {
+                    Label("Listen", systemImage: "speaker.wave.3.fill")
+                        .symbolEffect(.variableColor.iterative.reversing, isActive: pronouncer.speaking == text)
+                }
+                .buttonStyle(.smallPill)
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
@@ -212,46 +267,30 @@ final class KeyablePanel: NSPanel {
 @MainActor
 final class FixController {
     let model = FixModel()
-    private let settings: AppSettings?
+    private let settings: AppSettings
     private var panel: NSPanel?
     private var task: Task<Void, Never>?
 
-    init(settings: AppSettings? = nil) {
+    init(settings: AppSettings) {
         self.settings = settings
     }
 
     func trigger() {
         task?.cancel()
-        model.copied = nil
-        model.saveStatus = nil
-        model.phase = .copying
-        task = Task { [weak self] in
-            guard let self else { return }
-            let text: String
+        model.start(.copying)
+        task = Task {
             do {
-                text = try await SelectionGrabber.copySelection()
-            } catch SelectionGrabber.Failure.noPermission {
-                Permissions.requestAccessibility()
-                self.show()
-                self.model.phase = .failed(SelectionGrabber.Failure.noPermission.localizedDescription, needsPermission: true)
-                return
+                let text = try await SelectionGrabber.copySelection()
+                model.start(.asking(text))
+                show()
+                await model.fix(text, settings: settings)
+                if !Task.isCancelled { panel?.setContentSize(panel?.contentView?.fittingSize ?? .zero) }
             } catch {
-                self.show()
-                self.model.phase = .failed(error.localizedDescription, needsPermission: false)
-                return
+                let needsPermission = error as? SelectionGrabber.Failure == .noPermission
+                if needsPermission { Permissions.requestAccessibility() }
+                show()
+                model.phase = .failed(error.localizedDescription, needsPermission: needsPermission)
             }
-            self.model.phase = .asking(text)
-            self.show()
-            do {
-                let result = try await ClaudeRunner.fix(text)
-                guard !Task.isCancelled else { return }
-                self.model.phase = .done(text, result)
-                await self.model.saveToVault(result, settings: self.settings)
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.model.phase = .failed(error.localizedDescription, needsPermission: false)
-            }
-            self.panel?.setContentSize(self.panel?.contentView?.fittingSize ?? .zero)
         }
     }
 
@@ -279,9 +318,8 @@ final class FixController {
             host.layer?.backgroundColor = .clear
             p.contentView = host
             panel = p
-            positionNearMouse(p)
         }
-        if panel?.isVisible == false, let panel { positionNearMouse(panel) }
+        if let panel, !panel.isVisible { positionNearMouse(panel) }
         panel?.orderFrontRegardless()
         panel?.makeKey()
     }
@@ -300,19 +338,5 @@ final class FixController {
         origin.x = min(max(origin.x, vf.minX + 8), vf.maxX - size.width - 8)
         origin.y = min(max(origin.y, vf.minY + 8), vf.maxY - size.height - 8)
         p.setFrameOrigin(origin)
-    }
-}
-
-/// "Listen" pill that ripples while its sentence is spoken.
-struct ListenButton: View {
-    let text: String
-    @ObservedObject private var pronouncer = Pronouncer.shared
-
-    var body: some View {
-        Button { pronouncer.say(text) } label: {
-            Label("Listen", systemImage: "speaker.wave.3.fill")
-                .symbolEffect(.variableColor.iterative.reversing, isActive: pronouncer.speaking == text)
-        }
-        .buttonStyle(GlassPillStyle(compact: true))
     }
 }

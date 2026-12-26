@@ -94,8 +94,8 @@ struct StatsView: View {
                     }
             }
             .chartForegroundStyleScale([
-                "Last 7 days": LinearGradient(colors: [Theme.violet, Theme.bad], startPoint: .top, endPoint: .bottom),
-                "Last 30 days": LinearGradient(colors: [Theme.blue, Theme.accent], startPoint: .top, endPoint: .bottom),
+                "Last 7 days": .down(Theme.violet, Theme.bad),
+                "Last 30 days": .down(Theme.blue, Theme.accent),
             ])
             .chartYScale(domain: 0...max(1, rows.map(\.count).max() ?? 1))
             .frame(height: 210)
@@ -120,7 +120,7 @@ struct StatsView: View {
                         }
                         Spacer()
                         Capsule()
-                            .fill(LinearGradient(colors: [Theme.violet, Theme.bad], startPoint: .leading, endPoint: .trailing))
+                            .fill(.across(Theme.violet, Theme.bad))
                             .frame(width: max(6, CGFloat(e.count) / CGFloat(maxCount) * 60 * (grown ? 1 : 0.1)), height: 7)
                             .animation(Motion.spring.delay(Double(i) * 0.04).scaled, value: grown)
                         Text("\(e.count)×").font(.caption.monospacedDigit().weight(.semibold)).frame(width: 28, alignment: .trailing)
@@ -137,7 +137,7 @@ struct StatsView: View {
                 BarMark(x: .value("Day", String(d.day.iso.suffix(2))), y: .value("Accuracy", grown ? d.accuracy * 100 : 0))
                     .foregroundStyle(d.answered == 0
                                      ? AnyShapeStyle(Color.secondary.opacity(0.25))
-                                     : AnyShapeStyle(LinearGradient(colors: [Theme.good, Theme.blue], startPoint: .top, endPoint: .bottom)))
+                                     : AnyShapeStyle(.down(Theme.good, Theme.blue)))
                     .cornerRadius(5)
                     .annotation(position: .top) {
                         if d.answered > 0 { Text("\(d.answered)").font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }

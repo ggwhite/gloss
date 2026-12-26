@@ -59,8 +59,7 @@ struct GlassModifier<S: Shape>: ViewModifier {
 private enum Edge {
     /// The bright top edge and dim bottom edge that make glass read as glass.
     static func gradient(dark: Bool) -> LinearGradient {
-        LinearGradient(colors: [Color.white.opacity(dark ? 0.35 : 0.9), Color.white.opacity(dark ? 0.05 : 0.25)],
-                       startPoint: .top, endPoint: .bottom)
+        .down(.white.opacity(dark ? 0.35 : 0.9), .white.opacity(dark ? 0.05 : 0.25))
     }
 }
 
@@ -75,8 +74,7 @@ struct DrawnGlass<S: Shape>: View {
         ZStack {
             shape.fill(Color.white.opacity(dark ? 0.07 : 0.42))
             if let tint { shape.fill(tint.opacity(tintStrength)) }
-            shape.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.16 : 0.55), Color.white.opacity(0.0)],
-                                      startPoint: .top, endPoint: .center))
+            shape.fill(.down(.white.opacity(dark ? 0.16 : 0.55), .white.opacity(0), to: .center))
                 .blendMode(.screen)
             shape.stroke(Edge.gradient(dark: dark), lineWidth: 1)
         }
@@ -109,6 +107,18 @@ extension View {
     }
 }
 
+/// Gives its content whether the mouse pointer is over it.
+private struct Hovering<Content: View>: View {
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        content(hovering)
+            .animation(Motion.snappy.scaled, value: hovering)
+            .onHover { hovering = $0 }
+    }
+}
+
 /// A capsule glass button. `prominent` fills it with colour, for the main action.
 struct GlassPillStyle: ButtonStyle {
     var tint: Color? = nil
@@ -116,17 +126,7 @@ struct GlassPillStyle: ButtonStyle {
     var compact = false
 
     func makeBody(configuration: Configuration) -> some View {
-        PillBody(configuration: configuration, tint: tint, prominent: prominent, compact: compact)
-    }
-
-    private struct PillBody: View {
-        let configuration: Configuration
-        var tint: Color?
-        var prominent: Bool
-        var compact: Bool
-        @State private var hovering = false
-
-        var body: some View {
+        Hovering { hovering in
             configuration.label
                 .font(compact ? .caption.weight(.medium) : .callout.weight(.semibold))
                 .padding(.horizontal, compact ? 10 : 14)
@@ -139,8 +139,6 @@ struct GlassPillStyle: ButtonStyle {
                 .brightness(hovering ? 0.06 : 0)
                 .scaleEffect(configuration.isPressed ? 0.94 : (hovering ? 1.03 : 1))
                 .animation(Motion.snappy.scaled, value: configuration.isPressed)
-                .animation(Motion.snappy.scaled, value: hovering)
-                .onHover { hovering = $0 }
         }
     }
 }
@@ -150,15 +148,7 @@ struct GlassCircleStyle: ButtonStyle {
     var size: CGFloat = 30
 
     func makeBody(configuration: Configuration) -> some View {
-        CircleBody(configuration: configuration, size: size)
-    }
-
-    private struct CircleBody: View {
-        let configuration: Configuration
-        var size: CGFloat
-        @State private var hovering = false
-
-        var body: some View {
+        Hovering { hovering in
             configuration.label
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .frame(width: size, height: size)
@@ -167,32 +157,55 @@ struct GlassCircleStyle: ButtonStyle {
                 .contentShape(Circle())
                 .scaleEffect(configuration.isPressed ? 0.9 : (hovering ? 1.08 : 1))
                 .animation(Motion.snappy.scaled, value: configuration.isPressed)
-                .animation(Motion.snappy.scaled, value: hovering)
-                .onHover { hovering = $0 }
         }
+    }
+}
+
+extension ButtonStyle where Self == GlassPillStyle {
+    static var pill: GlassPillStyle { GlassPillStyle() }
+    static var smallPill: GlassPillStyle { GlassPillStyle(compact: true) }
+    /// The main action, in the accent colour.
+    static var mainPill: GlassPillStyle { GlassPillStyle(tint: Theme.accent, prominent: true) }
+    static var smallMainPill: GlassPillStyle { GlassPillStyle(tint: Theme.accent, prominent: true, compact: true) }
+}
+
+/// A round glass button with one symbol.
+struct IconButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+
+    init(_ symbol: String, _ help: String, action: @escaping () -> Void) {
+        self.symbol = symbol
+        self.help = help
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(GlassCircleStyle())
+            .help(help)
     }
 }
 
 /// A frosted window background (the desktop shows through, blurred).
 struct WindowGlassBackground: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .hudWindow
-
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
-        v.material = material
+        v.material = .hudWindow
         v.blendingMode = .behindWindow
         v.state = .active
         return v
     }
 
-    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
 
 /// A dark blue-violet colour wash behind the glass, so the glass has something to refract.
 struct AuroraBackdrop: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Theme.navy, Theme.plum], startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient.diagonal(Theme.navy, Theme.plum)
             blob(Theme.blue.opacity(0.55), at: .init(x: 0.10, y: 0.10), radius: 460)
             blob(Theme.violet.opacity(0.55), at: .init(x: 0.88, y: 0.90), radius: 480)
             blob(Theme.accent.opacity(0.45), at: .init(x: 0.50, y: 1.05), radius: 380)

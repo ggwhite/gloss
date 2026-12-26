@@ -5,7 +5,7 @@ import SwiftUI
 // Continuous decoration run by Core Animation in the window server, so Gloss itself spends no CPU on it
 // (SwiftUI timelines re-ran the view graph 10–20 times a second). Paused while the window isn't in use.
 
-/// The violet wash with three glows drifting on slow loops (24 s, 30 s, 36 s).
+/// The violet wash with its glows (`Glow.all`) drifting on slow loops.
 struct LayerWash: NSViewRepresentable {
     var running: Bool
 
@@ -14,61 +14,46 @@ struct LayerWash: NSViewRepresentable {
 
     final class WashView: NSView {
         private let base = CAGradientLayer()
-        private var glows: [CAGradientLayer] = []
+        private let glows = Glow.all.map { glow in
+            let layer = CAGradientLayer()
+            layer.type = .radial
+            layer.colors = [NSColor(glow.color).cgColor, NSColor(glow.color).withAlphaComponent(0).cgColor]
+            layer.startPoint = CGPoint(x: 0.5, y: 0.5)
+            layer.endPoint = CGPoint(x: 1, y: 1)
+            layer.bounds = CGRect(x: 0, y: 0, width: glow.radius * 2, height: glow.radius * 2)
+            return layer
+        }
+        private var running = false
 
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
             let root = CALayer()
             layer = root
-            base.colors = [NSColor(srgbRed: 0.07, green: 0.06, blue: 0.24, alpha: 0.86).cgColor,
-                           NSColor(srgbRed: 0.26, green: 0.10, blue: 0.55, alpha: 0.80).cgColor]
+            base.colors = [NSColor(Glow.top).cgColor, NSColor(Glow.bottom).cgColor]
             base.startPoint = CGPoint(x: 0, y: 1)
             base.endPoint = CGPoint(x: 1, y: 0)
-            root.addSublayer(base)
-            let specs: [(NSColor, CGFloat, Double)] = [
-                (NSColor(srgbRed: 0.55, green: 0.25, blue: 0.95, alpha: 0.45), 440, 24),
-                (NSColor(srgbRed: 0.20, green: 0.35, blue: 0.95, alpha: 0.28), 340, 30),
-                (NSColor(srgbRed: 0.30, green: 0.85, blue: 0.85, alpha: 0.10), 300, 36),
-            ]
-            for (color, radius, _) in specs {
-                let g = CAGradientLayer()
-                g.type = .radial
-                g.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
-                g.startPoint = CGPoint(x: 0.5, y: 0.5)
-                g.endPoint = CGPoint(x: 1, y: 1)
-                g.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
-                root.addSublayer(g)
-                glows.append(g)
-            }
-            durations = specs.map(\.2)
+            ([base] + glows).forEach(root.addSublayer)
         }
         required init?(coder: NSCoder) { fatalError("not used") }
-
-        private var durations: [Double] = []
-        private var running = false
 
         override func layout() {
             super.layout()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             base.frame = bounds
-            // Centres (as a share of the view, origin bottom-left) and drift sizes, like the SwiftUI wash.
-            let centres: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(0.85, 0.10, 0.12, 0.08), (0.12, 0.90, 0.10, 0.08), (0.5, 0.55, 0.3, 0.2)]
-            for (i, g) in glows.enumerated() {
-                let c = centres[i]
-                let centre = CGPoint(x: bounds.width * c.0, y: bounds.height * c.1)
-                g.position = centre
-                g.removeAnimation(forKey: "drift")
-                let path = CGPath(ellipseIn: CGRect(x: centre.x - bounds.width * c.2, y: centre.y - bounds.height * c.3,
-                                                    width: bounds.width * c.2 * 2, height: bounds.height * c.3 * 2),
-                                  transform: nil)
-                let a = CAKeyframeAnimation(keyPath: "position")
-                a.path = path
-                a.duration = durations[i]
-                a.repeatCount = .infinity
-                a.calculationMode = .paced
-                g.add(a, forKey: "drift")
+            for (glow, layer) in zip(Glow.all, glows) {
+                let size = CGSize(width: bounds.width * glow.drift.width * 2, height: bounds.height * glow.drift.height * 2)
+                // Layers count y from the bottom.
+                let centre = CGPoint(x: bounds.width * glow.centre.x, y: bounds.height * (1 - glow.centre.y))
+                layer.position = centre
+                let drift = CAKeyframeAnimation(keyPath: "position")
+                drift.path = CGPath(ellipseIn: CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2,
+                                                      width: size.width, height: size.height), transform: nil)
+                drift.duration = glow.period
+                drift.repeatCount = .infinity
+                drift.calculationMode = .paced
+                layer.add(drift, forKey: "drift")
             }
             CATransaction.commit()
             applySpeed()

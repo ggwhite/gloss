@@ -222,10 +222,10 @@ struct QuizView: View {
                     .contentTransition(.numericText(value: Double(model.sessionRemaining)))
                 if case .wrong = model.phase {
                     Button { model.next(); focusField() } label: { Label("Next", systemImage: "return") }
-                        .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true, compact: true))
+                        .buttonStyle(.smallMainPill)
                 } else {
                     Button { model.skip(); focusField() } label: { Label("Skip", systemImage: "forward.fill") }
-                        .buttonStyle(GlassPillStyle(compact: true))
+                        .buttonStyle(.smallPill)
                 }
             }
         }
@@ -266,7 +266,7 @@ struct QuizView: View {
         VStack(spacing: 10) {
             Image(systemName: model.isPracticing ? "star.circle.fill" : "checkmark.seal.fill")
                 .font(.system(size: 44))
-                .foregroundStyle(LinearGradient(colors: [Theme.good, Theme.blue], startPoint: .top, endPoint: .bottom))
+                .foregroundStyle(.down(Theme.good, Theme.blue))
                 .symbolEffect(.bounce, value: model.phase == .done)
             Text(model.isPracticing ? "Practice round done" : "All caught up").font(.title3.weight(.bold))
             if model.sessionAnswered > 0 {
@@ -279,7 +279,7 @@ struct QuizView: View {
             }
             if model.dueCount > 0 {
                 Button("Review \(model.dueCount) due card\(model.dueCount == 1 ? "" : "s")") { model.startSession() }
-                    .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true))
+                    .buttonStyle(.mainPill)
             }
             PracticeMenu()
                 .padding(.top, 6)
@@ -302,7 +302,7 @@ struct QuizView: View {
             Text("Vault: \(model.resolvedVaultPath)").font(.caption).foregroundStyle(.secondary)
                 .textSelection(.enabled)
             Button("Open Settings…") { router.showSettings() }
-                .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true, compact: true))
+                .buttonStyle(.smallMainPill)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -322,7 +322,7 @@ struct QuizView: View {
             Button { router.fixEnglish() } label: {
                 Label("Fix English  \(router.hotKeyLabel())", systemImage: "wand.and.stars")
             }
-            .buttonStyle(GlassPillStyle(compact: true))
+            .buttonStyle(.smallPill)
             Spacer()
             Button { router.quit() } label: { Image(systemName: "power") }
                 .buttonStyle(GlassCircleStyle())
@@ -341,7 +341,7 @@ struct ProgressBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.10))
                 Capsule()
-                    .fill(LinearGradient(colors: [Theme.good, Theme.blue, Theme.violet], startPoint: .leading, endPoint: .trailing))
+                    .fill(.across(Theme.good, Theme.blue, Theme.violet))
                     .frame(width: max(6, g.size.width * value))
                     .shadow(color: Theme.blue.opacity(0.7), radius: 6)
             }
@@ -486,7 +486,7 @@ struct WrongAnswerView: View {
                     .symbolRenderingMode(.multicolor)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .glass(RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Theme.warn, strength: 0.16)
+                    .glassCard(radius: 20, tint: Theme.warn, strength: 0.16)
             }
             if let drill {
                 DrillProgress(drill: drill)
@@ -632,8 +632,7 @@ struct DrillProgress: View {
             .accessibilityLabel("\(drill.done) of \(drill.required) copies")
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .glass(RoundedRectangle(cornerRadius: 18, style: .continuous),
-               tint: drill.isFinished ? Theme.good : Theme.link, strength: 0.12)
+        .glassCard(radius: 18, tint: drill.isFinished ? Theme.good : Theme.link, strength: 0.12)
         .animation(Motion.spring.scaled, value: drill.done)
     }
 }

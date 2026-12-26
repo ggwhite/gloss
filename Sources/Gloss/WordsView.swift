@@ -73,7 +73,7 @@ struct WordsView: View {
                 } label: {
                     Label("Fill \(total - withExample) missing examples", systemImage: "sparkles")
                 }
-                .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true, compact: true))
+                .buttonStyle(.smallMainPill)
                 .help("Claude writes an example sentence (and a meaning where one is missing) for each word without one. They are kept in Gloss, not in your notes.")
             } else {
                 Label("Every word has an example", systemImage: "checkmark.seal.fill")

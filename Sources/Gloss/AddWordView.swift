@@ -32,7 +32,7 @@ struct AddWordView: View {
                         Button { lookUp() } label: {
                             if looking { ProgressView().controlSize(.small) } else { Label("Look Up", systemImage: "sparkle.magnifyingglass") }
                         }
-                        .buttonStyle(GlassPillStyle(compact: true))
+                        .buttonStyle(.smallPill)
                         .disabled(word.trimmingCharacters(in: .whitespaces).isEmpty || looking)
                         // Where the meaning comes from: Claude, not a dictionary.
                         Text(lookTime.map { String(format: "Claude (%@) answered in %.1f s — check it before adding", ClaudeRunner.model.capitalized, $0) }
@@ -53,7 +53,7 @@ struct AddWordView: View {
                         }
                         Spacer()
                         Button { add() } label: { Label("Add Word", systemImage: "plus") }
-                            .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true))
+                            .buttonStyle(.mainPill)
                             .keyboardShortcut(.return, modifiers: .command)
                             .disabled(word.trimmingCharacters(in: .whitespaces).isEmpty || meaning.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
@@ -98,7 +98,7 @@ struct AddWordView: View {
                     .padding(.horizontal, 7).padding(.vertical, 2).glass(Capsule(), strength: 0.1)
                 Spacer()
                 Button { practise(words) } label: { Label("Practise These", systemImage: "play.fill") }
-                    .buttonStyle(GlassPillStyle(compact: true))
+                    .buttonStyle(.smallPill)
                     .disabled(words.isEmpty)
             }
             if words.isEmpty {

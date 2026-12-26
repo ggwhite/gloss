@@ -21,23 +21,21 @@ struct IconArt: View {
                 .clipShape(RoundedRectangle(cornerRadius: 185, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 185, style: .continuous)
-                        .stroke(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.05)],
-                                               startPoint: .top, endPoint: .bottom), lineWidth: 6))
+                        .stroke(.down(Color.white.opacity(0.55), Color.white.opacity(0.05)), lineWidth: 6))
         }
         .frame(width: Self.canvas, height: Self.canvas)
     }
 
     private var tile: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.22, green: 0.40, blue: 1.00), Color(red: 0.42, green: 0.27, blue: 0.98),
-                                    Color(red: 0.58, green: 0.22, blue: 0.92)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient.diagonal(Color(red: 0.22, green: 0.40, blue: 1.00), Color(red: 0.42, green: 0.27, blue: 0.98),
+                                    Color(red: 0.58, green: 0.22, blue: 0.92))
             RadialGradient(colors: [Color(red: 0.45, green: 0.95, blue: 0.90).opacity(0.55), .clear],
                            center: UnitPoint(x: 0.15, y: 0.10), startRadius: 0, endRadius: 520)
             RadialGradient(colors: [Color(red: 1.0, green: 0.45, blue: 0.75).opacity(0.45), .clear],
                            center: UnitPoint(x: 0.95, y: 1.0), startRadius: 0, endRadius: 520)
             // Top sheen.
-            LinearGradient(colors: [Color.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center)
+            LinearGradient.down(.white.opacity(0.22), .clear, to: .center)
 
             // Back card (tilted right, mint tint).
             card(tint: Color(red: 0.40, green: 0.95, blue: 0.85), opacity: 0.22)
@@ -63,8 +61,7 @@ struct IconArt: View {
                 .overlay(alignment: .bottomTrailing) {
                     ZStack {
                         Circle()
-                            .fill(LinearGradient(colors: [Color(red: 0.45, green: 0.98, blue: 0.85), Color(red: 0.20, green: 0.80, blue: 0.75)],
-                                                 startPoint: .top, endPoint: .bottom))
+                            .fill(.down(Color(red: 0.45, green: 0.98, blue: 0.85), Color(red: 0.20, green: 0.80, blue: 0.75)))
                         Circle().stroke(Color.white.opacity(0.9), lineWidth: 8)
                         Image(systemName: "checkmark")
                             .font(.system(size: 78, weight: .black))
@@ -84,8 +81,7 @@ struct IconArt: View {
         return shape
             .fill(tint.opacity(opacity))
             .background(shape.fill(Color.white.opacity(0.06)))
-            .overlay(shape.stroke(LinearGradient(colors: [Color.white.opacity(0.85), Color.white.opacity(0.15)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 6))
+            .overlay(shape.stroke(.diagonal(Color.white.opacity(0.85), Color.white.opacity(0.15)), lineWidth: 6))
             .frame(width: 470, height: 540)
             .shadow(color: Color(red: 0.10, green: 0.05, blue: 0.35).opacity(0.45), radius: 30, y: 18)
     }

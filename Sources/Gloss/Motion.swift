@@ -131,10 +131,9 @@ struct RollingNumber: View {
     }
 }
 
-/// The violet wash, with its glows drifting slowly (about one loop every 24 s).
-/// It redraws 10 times a second, and not at all while its window is hidden or in the background.
+/// The violet wash, with its glows drifting slowly. It stands still while its window is hidden or in the background.
 struct AnimatedWash: View {
-    /// Redraws per second while visible. See MECHANICS.md ("Motion").
+    /// Redraws per second in screenshots and recordings. See MECHANICS.md ("Motion").
     static let fps: Double = 10
 
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -149,40 +148,13 @@ struct AnimatedWash: View {
             LayerWash(running: visible)
         } else {
             // Screenshots and recordings draw frame by frame off-screen, which needs the SwiftUI version.
-            TimelineView(.animation(minimumInterval: 1.0 / Self.fps, paused: !visible)) { context in
-                let t = Motion.clock(context.date) / 24 * 2 * .pi
-                ZStack {
-                    LinearGradient(colors: [Color(red: 0.07, green: 0.06, blue: 0.24).opacity(0.86),
-                                            Color(red: 0.26, green: 0.10, blue: 0.55).opacity(0.80)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    RadialGradient(colors: [Color(red: 0.55, green: 0.25, blue: 0.95).opacity(0.45), .clear],
-                                   center: UnitPoint(x: 0.85 + 0.12 * cos(t), y: 0.9 + 0.08 * sin(t)),
-                                   startRadius: 0, endRadius: 440)
-                    RadialGradient(colors: [Color(red: 0.20, green: 0.35, blue: 0.95).opacity(0.28), .clear],
-                                   center: UnitPoint(x: 0.12 + 0.10 * sin(t * 0.8), y: 0.10 + 0.08 * cos(t * 0.8)),
-                                   startRadius: 0, endRadius: 340)
-                    RadialGradient(colors: [Color(red: 0.30, green: 0.85, blue: 0.85).opacity(0.10), .clear],
-                                   center: UnitPoint(x: 0.5 + 0.3 * sin(t * 0.6), y: 0.45 + 0.2 * cos(t * 0.5)),
-                                   startRadius: 0, endRadius: 300)
-                }
-            }
-        }
-    }
-}
-
-/// Bobs a view up and down gently (the logo), only while its window can be seen.
-/// Driven by a pausable TimelineView: an endless SwiftUI animation keeps redrawing even after it is "stopped".
-struct FloatingBob: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.windowVisible) private var visible
-
-    func body(content: Content) -> some View {
-        if reduce {
-            content
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !visible)) { context in
-                let t = Motion.clock(context.date)
-                content.offset(y: 3 * sin(t * 2 * .pi / 4.8))
+            TimelineView(.animation(minimumInterval: 1 / Self.fps, paused: !visible)) { context in
+                Theme.wash(glows: Glow.all.map { glow in
+                    let angle = Motion.clock(context.date) / glow.period * 2 * .pi
+                    let centre = UnitPoint(x: glow.centre.x + glow.drift.width * cos(angle),
+                                           y: glow.centre.y + glow.drift.height * sin(angle))
+                    return (glow.color, centre, glow.radius)
+                })
             }
         }
     }
@@ -191,5 +163,4 @@ struct FloatingBob: ViewModifier {
 extension View {
     func appearIn(delay: Double = 0, offset: CGFloat = 14) -> some View { modifier(AppearIn(delay: delay, offset: offset)) }
     func hoverLift(radius: CGFloat = 18) -> some View { modifier(HoverLift(radius: radius)) }
-    func floating() -> some View { modifier(FloatingBob()) }
 }

@@ -293,10 +293,3 @@ final class WarmClaude: @unchecked Sendable {
         if found != nil { done.signal() }
     }
 }
-
-/// Starts the waiting Claude a moment after launch (and after a setting changes), off the main thread.
-enum ClaudePrewarm {
-    static func schedule() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { ClaudeRunner.prewarm() }
-    }
-}

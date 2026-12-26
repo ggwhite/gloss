@@ -163,7 +163,7 @@ struct HomeView: View {
             Spacer()
             // Where new words go in: the Add Word page (⌘N).
             Button { router.showAddWord() } label: { Label("Add Word", systemImage: "plus") }
-                .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true, compact: true))
+                .buttonStyle(.smallMainPill)
                 .keyboardShortcut("n", modifiers: .command)
                 .help("Add a new word you met (⌘N)")
             FloatingAppIcon(size: 58)
@@ -182,7 +182,7 @@ struct HomeView: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "menubar.arrow.up.rectangle")
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(LinearGradient(colors: [Theme.link, Theme.violet], startPoint: .top, endPoint: .bottom))
+                    .foregroundStyle(.down(Theme.link, Theme.violet))
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Gloss lives in your menu bar").font(.system(size: 14, weight: .bold))
                     (Text("Click the ") + Text(Image(systemName: "character.book.closed")) +
@@ -196,7 +196,7 @@ struct HomeView: View {
             HStack {
                 Spacer()
                 Button("Got It") { model.settings.welcomeDone = true }
-                    .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true, compact: true))
+                    .buttonStyle(.smallMainPill)
             }
         }
         .padding(12)
@@ -238,7 +238,7 @@ struct HomeView: View {
                         Capsule()
                             .fill(d.answered == 0
                                   ? AnyShapeStyle(Color.white.opacity(0.12))
-                                  : AnyShapeStyle(LinearGradient(colors: [Theme.good, Theme.blue], startPoint: .top, endPoint: .bottom)))
+                                  : AnyShapeStyle(.down(Theme.good, Theme.blue)))
                             .frame(width: 9, height: max(4, 26 * d.accuracy * (grown ? 1 : 0.05)))
                         Text(String(d.day.iso.suffix(2))).font(.system(size: 8)).foregroundStyle(.secondary)
                     }
@@ -314,7 +314,7 @@ struct HomeView: View {
                     Text(k)
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .frame(minWidth: 24, minHeight: 24)
-                        .glass(RoundedRectangle(cornerRadius: 7, style: .continuous), strength: 0.08)
+                        .glassCard(radius: 7, strength: 0.08)
                 }
             }
         }
@@ -328,7 +328,7 @@ struct HomeView: View {
             HStack(alignment: .top, spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(LinearGradient(colors: [Theme.blue, Theme.violet], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .fill(.diagonal(Theme.blue, Theme.violet))
                         .frame(width: 38, height: 38)
                         .rotationEffect(.degrees(45))
                         .scaleEffect(0.8)
@@ -343,7 +343,7 @@ struct HomeView: View {
             HStack {
                 Spacer()
                 Button(r.actionTitle) { run(r.action) }
-                    .buttonStyle(GlassPillStyle(compact: false))
+                    .buttonStyle(.pill)
             }
         }
         .padding(14)

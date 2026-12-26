@@ -27,7 +27,7 @@ struct SettingsView: View {
                 HStack {
                     TextField("Folder", text: $settings.vaultPath)
                     Button("Choose…", action: chooseFolder)
-                        .buttonStyle(GlassPillStyle(compact: true))
+                        .buttonStyle(.smallPill)
                 }
                 Text(vaultSummary).font(.caption).foregroundStyle(.secondary)
                 ForEach(model.snapshot.problems, id: \.self) { p in
@@ -52,7 +52,7 @@ struct SettingsView: View {
                         ForEach(pronouncer.voices, id: \.id) { v in Text(v.title).tag(v.id) }
                     }
                     Button { pronouncer.say("Pronunciation sounds natural now.") } label: { Label("Test", systemImage: "speaker.wave.2.fill") }
-                        .buttonStyle(GlassPillStyle(compact: true))
+                        .buttonStyle(.smallPill)
                 }
                 if pronouncer.needsBetterVoice {
                     HStack(alignment: .top, spacing: 8) {
@@ -65,7 +65,7 @@ struct SettingsView: View {
                     Text("Press ⌘P on a card to hear it.").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button { NSWorkspace.shared.open(Pronouncer.voicesSettingsURL) } label: { Label("Get More Voices…", systemImage: "arrow.down.circle") }
-                        .buttonStyle(GlassPillStyle(compact: true))
+                        .buttonStyle(.smallPill)
                 }
             }
             Section("Reminders") {
@@ -104,7 +104,7 @@ struct SettingsView: View {
                     Spacer()
                     if !trusted {
                         Button("Open System Settings") { Permissions.openAccessibilitySettings() }
-                            .buttonStyle(GlassPillStyle(tint: Theme.accent, prominent: true, compact: true))
+                            .buttonStyle(.smallMainPill)
                     }
                 }
             }

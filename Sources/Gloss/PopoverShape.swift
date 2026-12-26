@@ -76,8 +76,7 @@ private struct PopoverChrome: ViewModifier {
             }
             .background(AnimatedWash().clipShape(shape))
             .clipShape(shape)
-            .overlay(shape.stroke(LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.06)],
-                                                 startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .overlay(shape.stroke(.down(Color.white.opacity(0.28), Color.white.opacity(0.06)), lineWidth: 1))
             .background(PopoverWindowShaper(contentHeight: height))
     }
 }
