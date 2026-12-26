@@ -20,5 +20,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "GlossCoreTests", dependencies: ["GlossCore"]),
+        // Timings, skipped unless GLOSS_BENCH=1 (see README, Development).
+        .testTarget(name: "GlossBenchmarks", dependencies: ["Gloss", "GlossCore"]),
     ]
 )
