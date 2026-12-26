@@ -38,13 +38,6 @@ struct StatsView: View {
     @State private var grown = false
     @Environment(\.accessibilityReduceMotion) private var reduce
 
-    private struct Row: Identifiable {
-        var category: String
-        var period: String
-        var count: Int
-        var id: String { category + period }
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -75,33 +68,34 @@ struct StatsView: View {
         }
     }
 
-    private var rows: [Row] {
-        let week = model.categoryCounts(days: 7)
-        let month = model.categoryCounts(days: 30)
-        return week.map { Row(category: $0.category, period: "Last 7 days", count: $0.count) }
-            + month.map { Row(category: $0.category, period: "Last 30 days", count: $0.count) }
-    }
-
     private var categorySection: some View {
-        GlassSection(title: "Mistakes per category", icon: "chart.bar.xaxis", tint: Theme.violet) {
-            Chart(rows) { r in
-                BarMark(x: .value("Category", r.category), y: .value("Mistakes", grown ? r.count : 0))
-                    .foregroundStyle(by: .value("Period", r.period))
-                    .position(by: .value("Period", r.period))
-                    .cornerRadius(6)
-                    .annotation(position: .top) {
-                        if r.count > 0 { Text("\(r.count)").font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
+        let periods = [("Last 7 days", model.categoryCounts(days: 7)), ("Last 30 days", model.categoryCounts(days: 30))]
+        let most = periods.flatMap(\.1).map(\.count).max() ?? 1
+        return GlassSection(title: "Mistakes per category", icon: "chart.bar.xaxis", tint: Theme.violet) {
+            Chart {
+                ForEach(periods, id: \.0) { period, counts in
+                    ForEach(counts) { c in
+                        BarMark(x: .value("Category", c.category), y: .value("Mistakes", grown ? c.count : 0))
+                            .foregroundStyle(by: .value("Period", period))
+                            .position(by: .value("Period", period))
+                            .cornerRadius(6)
+                            .annotation(position: .top) { barNumber(c.count) }
                     }
+                }
             }
             .chartForegroundStyleScale([
                 "Last 7 days": .down(Theme.violet, Theme.bad),
                 "Last 30 days": .down(Theme.blue, Theme.accent),
-            ])
-            .chartYScale(domain: 0...max(1, rows.map(\.count).max() ?? 1))
+            ] as KeyValuePairs<String, LinearGradient>)
+            .chartYScale(domain: 0...max(1, most))
             .frame(height: 210)
             Text("\(model.snapshot.mistakes.count) mistake lines read from 錯誤紀錄/")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder private func barNumber(_ count: Int) -> some View {
+        if count > 0 { Text("\(count)").font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
     }
 
     private var topWordsSection: some View {
@@ -139,9 +133,7 @@ struct StatsView: View {
                                      ? AnyShapeStyle(Color.secondary.opacity(0.25))
                                      : AnyShapeStyle(.down(Theme.good, Theme.blue)))
                     .cornerRadius(5)
-                    .annotation(position: .top) {
-                        if d.answered > 0 { Text("\(d.answered)").font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
-                    }
+                    .annotation(position: .top) { barNumber(d.answered) }
             }
             .chartYScale(domain: 0...100)
             .chartYAxisLabel("% right")

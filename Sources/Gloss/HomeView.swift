@@ -26,12 +26,10 @@ struct Tile<Content: View>: View {
     /// Every tile is at least this tall, so the rows stay close in height. See MECHANICS.md.
     static var minHeight: CGFloat { 112 }
     let icon: String
-    var iconColors: [Color] = [Theme.blue, Theme.violet]
+    var iconColors = (Theme.blue, Theme.violet)
     let title: String
     var subtitle: String?
     var subtitleColor: Color = .secondary
-    var trailing: String?
-    var trailingColor: Color = Theme.bad
     var actionTitle: String?
     var action: () -> Void = {}
     @ViewBuilder var content: Content
@@ -42,7 +40,7 @@ struct Tile<Content: View>: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: icon)
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(LinearGradient(colors: iconColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .foregroundStyle(.diagonal(iconColors.0, iconColors.1))
                     .symbolEffect(.bounce, options: .speed(1 / Motion.timeScale), value: bounced)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 1) {
@@ -52,9 +50,6 @@ struct Tile<Content: View>: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if let trailing {
-                    Text(trailing).font(.caption.weight(.semibold)).foregroundStyle(trailingColor)
-                }
             }
             content
             // The action sits on the bottom edge, so tiles of one row line up even when their content differs.
@@ -104,18 +99,9 @@ struct HomeView: View {
             }
             // A real grid: the two tiles of each row share one height and line up with the rows above.
             Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-                GridRow {
-                    dueTile.appearIn(delay: Motion.stagger * 1)
-                    accuracyTile.appearIn(delay: Motion.stagger * 2)
-                }
-                GridRow {
-                    streakTile.appearIn(delay: Motion.stagger * 3)
-                    boxesTile.appearIn(delay: Motion.stagger * 4)
-                }
-                GridRow {
-                    mistakesTile.appearIn(delay: Motion.stagger * 5)
-                    fixTile.appearIn(delay: Motion.stagger * 6)
-                }
+                tileRow(1, dueTile, accuracyTile)
+                tileRow(3, streakTile, boxesTile)
+                tileRow(5, mistakesTile, fixTile)
             }
             // Always the grid's own height: in the fixed-height menu popover the tiles were squeezed
             // below their content and the bottom links spilled out of the frames.
@@ -140,14 +126,21 @@ struct HomeView: View {
         }
     }
 
+    private func tileRow(_ order: Double, _ left: some View, _ right: some View) -> some View {
+        GridRow {
+            left.appearIn(delay: Motion.stagger * order)
+            right.appearIn(delay: Motion.stagger * (order + 1))
+        }
+    }
+
     // MARK: Header
 
     private var healthColor: Color {
         switch model.health {
-        case .good: return Theme.good
-        case .fair: return Theme.warn
-        case .needsPractice: return Theme.bad
-        case .gettingStarted: return Theme.link
+        case .good: Theme.good
+        case .fair: Theme.warn
+        case .needsPractice: Theme.bad
+        case .gettingStarted: Theme.link
         }
     }
 
@@ -220,7 +213,7 @@ struct HomeView: View {
         let week = model.weekAnswers
         let days = model.accuracy(days: 7)
         let pct = week.answered == 0 ? nil : Int((Double(week.correct) / Double(week.answered) * 100).rounded())
-        return Tile(icon: "target", iconColors: [Theme.good, Theme.blue], title: "Accuracy",
+        return Tile(icon: "target", iconColors: (Theme.good, Theme.blue), title: "Accuracy",
                     subtitle: "\(week.answered) answers · 7 days",
                     actionTitle: "Stats", action: router.showStats) {
             HStack(alignment: .bottom, spacing: 3) {
@@ -250,7 +243,7 @@ struct HomeView: View {
 
     private var streakTile: some View {
         let s = model.streak
-        return Tile(icon: "flame.fill", iconColors: [Theme.warn, Theme.bad], title: "Streak",
+        return Tile(icon: "flame.fill", iconColors: (Theme.warn, Theme.bad), title: "Streak",
                     subtitle: "Best: \(s.best) day\(s.best == 1 ? "" : "s")") {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 RollingNumber(value: s.current, font: .system(size: 26, weight: .bold), delay: 0.3)
@@ -270,8 +263,7 @@ struct HomeView: View {
                     VStack(spacing: 2) {
                         Text("\(counts[i])").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
                         Capsule()
-                            .fill(LinearGradient(colors: i == 0 ? [Color.white.opacity(0.35), Color.white.opacity(0.18)] : [Theme.violet, Theme.accent],
-                                                 startPoint: .top, endPoint: .bottom))
+                            .fill(i == 0 ? .down(.white.opacity(0.35), .white.opacity(0.18)) : .down(Theme.violet, Theme.accent))
                             .frame(width: 18, height: max(4, 30 * CGFloat(counts[i]) / CGFloat(maxCount) * (grown ? 1 : 0.05)))
                             .animation(Motion.spring.delay(Double(i) * 0.05).scaled, value: grown)
                         Text(labels[i]).font(.system(size: 8)).foregroundStyle(.secondary)
@@ -286,7 +278,7 @@ struct HomeView: View {
         let week = model.weekCategories
         let total = max(week.reduce(0) { $0 + $1.count }, 1)
         let top = week.filter { $0.count > 0 }.sorted { $0.count > $1.count }.prefix(3)
-        return Tile(icon: "exclamationmark.bubble.fill", iconColors: [Theme.bad, Theme.violet], title: "Mistakes, 7 days") {
+        return Tile(icon: "exclamationmark.bubble.fill", iconColors: (Theme.bad, Theme.violet), title: "Mistakes, 7 days") {
             if top.isEmpty {
                 Text("None in the last 7 days.").font(.caption).foregroundStyle(.secondary)
             } else {
@@ -306,7 +298,7 @@ struct HomeView: View {
     }
 
     private var fixTile: some View {
-        Tile(icon: "wand.and.stars", iconColors: [Theme.link, Theme.violet], title: "Fix my English",
+        Tile(icon: "wand.and.stars", iconColors: (Theme.link, Theme.violet), title: "Fix my English",
              subtitle: "Select text, press \(router.hotKeyLabel())",
              actionTitle: "Try It", action: router.fixEnglish) {
             HStack(spacing: 6) {
@@ -366,28 +358,16 @@ struct HomeView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Button { router.showStats() } label: { Image(systemName: "chart.bar.fill") }
-                .buttonStyle(GlassCircleStyle())
-                .help("Stats")
-            Button { router.showAddWord() } label: { Image(systemName: "plus") }
-                .buttonStyle(GlassCircleStyle())
-                .help("Add a new word")
-            Button { router.showOverview() } label: { Image(systemName: "macwindow") }
-                .buttonStyle(GlassCircleStyle())
-                .help("Open the Gloss window")
+            IconButton("chart.bar.fill", "Stats", action: router.showStats)
+            IconButton("plus", "Add a new word", action: router.showAddWord)
+            IconButton("macwindow", "Open the Gloss window", action: router.showOverview)
             Spacer()
-            Button { startQuiz() } label: {
-                Text(model.dueCount > 0 ? "Start Quiz · \(model.dueCount)" : "Practise More")
-                    .font(.system(size: 14, weight: .semibold))
-            }
-            .buttonStyle(.plain)
+            Button(model.dueCount > 0 ? "Start Quiz · \(model.dueCount)" : "Practise More", action: startQuiz)
+                .font(.system(size: 14, weight: .semibold))
+                .buttonStyle(.plain)
             Spacer()
-            Button { router.showSettings() } label: { Image(systemName: "gearshape.fill") }
-                .buttonStyle(GlassCircleStyle())
-                .help("Settings")
-            Button { router.quit() } label: { Image(systemName: "power") }
-                .buttonStyle(GlassCircleStyle())
-                .help("Quit Gloss")
+            IconButton("gearshape.fill", "Settings", action: router.showSettings)
+            IconButton("power", "Quit Gloss", action: router.quit)
         }
         .padding(.top, 4)
         .glassGroup(spacing: 8)

@@ -29,15 +29,15 @@ struct SettingsView: View {
                     Button("Choose…", action: chooseFolder)
                         .buttonStyle(.smallPill)
                 }
-                Text(vaultSummary).font(.caption).foregroundStyle(.secondary)
+                Text(vaultSummary).note()
                 ForEach(model.snapshot.problems, id: \.self) { p in
                     Text(p).font(.caption).foregroundStyle(Theme.warn)
                 }
             }
             Section("Decks") {
-                Toggle("Spelling (## 拼字) — \(model.snapshot.decks[.spelling]?.count ?? 0) cards", isOn: $settings.spellingDeck)
-                Toggle("Word choice (## 用字) — \(model.snapshot.decks[.usage]?.count ?? 0) cards", isOn: $settings.usageDeck)
-                Toggle("New words (## 問過的字 + added in Gloss) — \(model.snapshot.decks[.asked]?.count ?? 0) cards", isOn: $settings.askedDeck)
+                Toggle("Spelling (## 拼字) — \(cards(.spelling)) cards", isOn: $settings.spellingDeck)
+                Toggle("Word choice (## 用字) — \(cards(.usage)) cards", isOn: $settings.usageDeck)
+                Toggle("New words (## 問過的字 + added in Gloss) — \(cards(.asked)) cards", isOn: $settings.askedDeck)
                 Stepper("New cards per day: \(settings.newPerDay)", value: $settings.newPerDay, in: 0...200, step: 5)
                 Stepper(settings.copyReps == 0 ? "Retype after a mistake: off"
                                                : "Retype after a mistake: \(settings.copyReps) times",
@@ -58,7 +58,7 @@ struct SettingsView: View {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "waveform.badge.plus").foregroundStyle(.orange)
                         Text("Only basic (robotic) voices are on this Mac. Download a natural one once — free, works offline: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices… → English → Ava (Premium), Zoe (Premium) or Evan (Enhanced). Gloss picks it up by itself.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .note()
                     }
                 }
                 HStack {
@@ -75,28 +75,18 @@ struct SettingsView: View {
                 HStack {
                     Text("Quiet hours")
                     Spacer()
-                    DatePicker("From", selection: minutesBinding($settings.quietStart), displayedComponents: .hourAndMinute)
-                        .labelsHidden()
+                    timePicker("From", $settings.quietStart)
                     Text("to")
-                    DatePicker("To", selection: minutesBinding($settings.quietEnd), displayedComponents: .hourAndMinute)
-                        .labelsHidden()
+                    timePicker("To", $settings.quietEnd)
                 }
                 .disabled(!settings.nudgesOn)
             }
             Section("Shortcuts") {
-                HStack {
-                    Text("Open Gloss (from anywhere)")
-                    Spacer()
-                    HotKeyRecorder(combo: $settings.openHotKey, defaultCombo: .openDefault)
-                }
-                HStack {
-                    Text("Fix my English")
-                    Spacer()
-                    HotKeyRecorder(combo: $settings.hotKey, defaultCombo: .default)
-                }
+                HotKeyRecorder(name: "Open Gloss (from anywhere)", combo: $settings.openHotKey, defaultCombo: .openDefault)
+                HotKeyRecorder(name: "Fix my English", combo: $settings.hotKey, defaultCombo: .default)
                 Toggle("Write to my notes (Fix My English mistakes and new words)", isOn: $settings.saveFixMistakes)
                 Text("Appends each mistake to \(Vault.mistakesFolder)/YYYY-MM-DD.md, updates the ## 拼字 / ## 用字 tables, and adds new words to ## 問過的字 in \(Vault.vocabFile). Off: Gloss never writes to the vault; new words are kept in Gloss.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .note()
                 HStack {
                     Image(systemName: trusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(trusted ? Theme.good : Theme.warn)
@@ -148,16 +138,17 @@ struct SettingsView: View {
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 13, weight: .semibold))
-                Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(text).note()
             }
         }
         .padding(.vertical, 2)
     }
 
     private var vaultSummary: String {
-        let s = model.snapshot
-        return "\(model.resolvedVaultPath) · \(s.decks[.spelling]?.count ?? 0) spelling, \(s.decks[.usage]?.count ?? 0) word-choice cards, \(s.mistakes.count) mistake lines"
+        "\(model.resolvedVaultPath) · \(cards(.spelling)) spelling, \(cards(.usage)) word-choice cards, \(model.snapshot.mistakes.count) mistake lines"
     }
+
+    private func cards(_ deck: Deck) -> Int { model.snapshot.decks[deck]?.count ?? 0 }
 
     private func chooseFolder() {
         let panel = NSOpenPanel()
@@ -170,13 +161,16 @@ struct SettingsView: View {
         }
     }
 
-    private func minutesBinding(_ b: Binding<Int>) -> Binding<Date> {
-        Binding<Date>(
-            get: { Calendar.current.startOfDay(for: Date()).addingTimeInterval(TimeInterval(b.wrappedValue * 60)) },
-            set: { d in
-                let c = Calendar.current.dateComponents([.hour, .minute], from: d)
-                b.wrappedValue = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    /// Picks a time kept as minutes after midnight.
+    private func timePicker(_ name: String, _ minutes: Binding<Int>) -> some View {
+        let midnight = Calendar.current.startOfDay(for: Date())
+        let time = Binding<Date>(
+            get: { midnight.addingTimeInterval(Double(minutes.wrappedValue) * 60) },
+            set: { time in
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
+                minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
             })
+        return DatePicker(name, selection: time, displayedComponents: .hourAndMinute).labelsHidden()
     }
 
     private func setLaunchAtLogin(_ on: Bool) {
@@ -190,8 +184,16 @@ struct SettingsView: View {
     }
 }
 
+private extension Text {
+    /// Small grey explaining text that may take several lines.
+    func note() -> some View {
+        font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// A button that records the next shortcut pressed.
 struct HotKeyRecorder: View {
+    let name: String
     @Binding var combo: HotKeyCombo
     var defaultCombo: HotKeyCombo
     @State private var recording = false
@@ -199,6 +201,8 @@ struct HotKeyRecorder: View {
 
     var body: some View {
         HStack {
+            Text(name)
+            Spacer()
             Button(recording ? "Press a shortcut…" : combo.display) { recording ? stop() : start() }
                 .frame(minWidth: 120)
             if combo != defaultCombo {

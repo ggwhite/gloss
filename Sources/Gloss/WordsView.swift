@@ -21,25 +21,19 @@ struct WordsView: View {
         let all = model.allWords
         let shown = filtered(all)
         let withExample = all.filter { !$0.example.isEmpty }.count
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                header(total: all.count, withExample: withExample)
-                controls(all)
-                if shown.isEmpty {
-                    Text(query.isEmpty ? "No words in this deck." : "No word matches “\(query)”.")
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 20)
-                }
-                LazyVStack(spacing: 10) {
-                    ForEach(shown) { info in row(info) }
-                }
+        VStack(alignment: .leading, spacing: 14) {
+            header(total: all.count, withExample: withExample)
+            controls(all)
+            if shown.isEmpty {
+                Text(query.isEmpty ? "No words in this deck." : "No word matches “\(query)”.")
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 20)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 40)
-            .padding(.bottom, 24)
-            .frame(maxWidth: 820)
-            .frame(maxWidth: .infinity)
+            LazyVStack(spacing: 10) {
+                ForEach(shown) { info in row(info) }
+            }
         }
+        .page(width: 820)
         .fontDesign(.rounded)
         .onAppear { model.loadNotes() }
     }
@@ -49,9 +43,7 @@ struct WordsView: View {
     private func header(total: Int, withExample: Int) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Words").font(.system(size: 26, weight: .bold))
-                Text("\(total) words · \(withExample) with an example")
-                    .font(.callout).foregroundStyle(.secondary)
+                PageTitle("Words", "\(total) words · \(withExample) with an example")
                 if let err = model.exampleError {
                     Label(err, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(Theme.warn)
@@ -172,36 +164,7 @@ struct WordsView: View {
                     .background(Capsule().fill(color.opacity(0.85)))
                 SpeakerButton(text: info.entry.word, size: 24)
             }
-            if info.example.isEmpty {
-                HStack(spacing: 8) {
-                    Text("No example yet").font(.callout).italic().foregroundStyle(.tertiary)
-                    if gettingOne == info.id {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Get one") {
-                            gettingOne = info.id
-                            Task { await model.fillExample(for: info); gettingOne = nil }
-                        }
-                        .buttonStyle(.plain)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.link)
-                        .disabled(model.exampleJob != nil)
-                    }
-                }
-            } else {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "text.quote").font(.caption).foregroundStyle(.secondary).padding(.top, 2)
-                    Text(highlight(info.example, word: info.entry.word))
-                        .font(.callout)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button { Pronouncer.shared.say(info.example) } label: { Image(systemName: "speaker.wave.2") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .help("Hear the sentence")
-                }
-            }
+            if info.example.isEmpty { missingExample(info) } else { example(info) }
             if !info.hint.isEmpty {
                 Label(info.hint, systemImage: "lightbulb")
                     .font(.caption)
@@ -212,6 +175,39 @@ struct WordsView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(radius: 18, strength: 0.03)
+    }
+
+    private func missingExample(_ info: WordInfo) -> some View {
+        HStack(spacing: 8) {
+            Text("No example yet").font(.callout).italic().foregroundStyle(.tertiary)
+            if gettingOne == info.id {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Get one") {
+                    gettingOne = info.id
+                    Task { await model.fillExample(for: info); gettingOne = nil }
+                }
+                .buttonStyle(.plain)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.link)
+                .disabled(model.exampleJob != nil)
+            }
+        }
+    }
+
+    private func example(_ info: WordInfo) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "text.quote").font(.caption).foregroundStyle(.secondary).padding(.top, 2)
+            Text(highlight(info.example, word: info.entry.word))
+                .font(.callout)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button { Pronouncer.shared.say(info.example) } label: { Image(systemName: "speaker.wave.2") }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Hear the sentence")
+        }
     }
 
     /// The example with the word in bold mint.
@@ -231,9 +227,9 @@ extension Deck {
     /// A short label for chips and filters.
     var shortTitle: String {
         switch self {
-        case .spelling: return "Spelling"
-        case .usage: return "Word choice"
-        case .asked: return "New words"
+        case .spelling: "Spelling"
+        case .usage: "Word choice"
+        case .asked: "New words"
         }
     }
 }

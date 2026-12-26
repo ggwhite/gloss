@@ -23,17 +23,15 @@ struct QuizView: View {
     @EnvironmentObject var router: Router
     /// Set in the menu: shows a back button to the overview.
     var onBack: (() -> Void)?
-    var width: CGFloat = QuizView.width
+    var width: CGFloat = HomeView.width
     /// In the main window the sidebar replaces the footer.
     var showsFooter = true
 
     @State private var shakes: CGFloat = 0
-    /// Bumped to put the cursor back in the answer field (see FocusAnchor).
+    /// Bumped to put the cursor back in the answer field, so the next card can be typed straight away (see FocusAnchor).
     @State private var focusTick = 0
     @State private var bursts = 0
     @Environment(\.accessibilityReduceMotion) private var reduce
-
-    static let width: CGFloat = HomeView.width
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -48,32 +46,26 @@ struct QuizView: View {
         .animation(Motion.spring.scaled, value: model.cardSerial)
         .onAppear {
             model.openQuiz()
-            focusField()
+            focusTick += 1
         }
-        .onChange(of: model.cardSerial) { _, _ in focusField() }
-        .onChange(of: model.drillMisses) { _, _ in
-            if !reduce { withAnimation(.linear(duration: 0.45).scaled) { shakes += 1 } }
-            focusField()
+        .onChange(of: model.cardSerial) { focusTick += 1 }
+        .onChange(of: model.drill?.done) { focusTick += 1 }
+        .onChange(of: model.drillMisses) {
+            shake()
+            focusTick += 1
         }
-        .onChange(of: model.drill?.done) { _, _ in focusField() }
         .onChange(of: model.phase) { _, phase in
-            if phase == .asking { focusField() }
             switch phase {
-            case .wrong:
-                if !reduce { withAnimation(.linear(duration: 0.45).scaled) { shakes += 1 } }
-            case .correct:
-                bursts += 1
-            default:
-                break
+            case .asking: focusTick += 1
+            case .wrong: shake()
+            case .correct: bursts += 1
+            case .done: break
             }
         }
     }
 
-    /// Puts the cursor in the answer field, so the next card can be typed straight away.
-    /// Runs again a moment later, after a new card's views have appeared.
-    private func focusField() {
-        guard model.phase != .done else { return }
-        focusTick += 1
+    private func shake() {
+        if !reduce { withAnimation(.linear(duration: 0.45).scaled) { shakes += 1 } }
     }
 
     // MARK: Header
@@ -81,9 +73,7 @@ struct QuizView: View {
     private var header: some View {
         HStack(spacing: 10) {
             if let onBack {
-                Button { onBack() } label: { Image(systemName: "chevron.left") }
-                    .buttonStyle(GlassCircleStyle())
-                    .help("Back to the overview")
+                IconButton("chevron.left", "Back to the overview", action: onBack)
                     .keyboardShortcut("[", modifiers: .command)
             }
             AppIconView(size: 34)
@@ -171,7 +161,8 @@ struct QuizView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(CardPrompt.text(for: entry))
 
-            LetterBoxes(word: entry.word, typed: boxText(entry), solved: isSolved(entry) || (model.drill?.isFinished ?? false),
+            // The boxes show the solved word, the finished copies, or what is being typed.
+            LetterBoxes(word: entry.word, typed: isSolved ? entry.word : model.answer, solved: isSolved,
                         matches: model.drill.map { _ in CardPrompt.letterMatches(for: entry.word, typed: model.answer) })
             }
             // Only the question slides when the card changes; the text field below stays, and keeps the cursor.
@@ -200,14 +191,14 @@ struct QuizView: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "keyboard").foregroundStyle(.secondary)
-                TextField(fieldPrompt(entry), text: $model.answer)
+                TextField(fieldPrompt, text: $model.answer)
                     .textFieldStyle(.plain)
                     .font(.system(size: 18, weight: .medium, design: .monospaced))
                     .autocorrectionDisabled()
                     .background(FocusAnchor(trigger: focusTick, text: model.answer))
                     .onSubmit {
                         model.submit()
-                        focusField()
+                        focusTick += 1
                     }
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
@@ -221,10 +212,10 @@ struct QuizView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .contentTransition(.numericText(value: Double(model.sessionRemaining)))
                 if case .wrong = model.phase {
-                    Button { model.next(); focusField() } label: { Label("Next", systemImage: "return") }
+                    Button { model.next(); focusTick += 1 } label: { Label("Next", systemImage: "return") }
                         .buttonStyle(.smallMainPill)
                 } else {
-                    Button { model.skip(); focusField() } label: { Label("Skip", systemImage: "forward.fill") }
+                    Button { model.skip(); focusTick += 1 } label: { Label("Skip", systemImage: "forward.fill") }
                         .buttonStyle(.smallPill)
                 }
             }
@@ -239,21 +230,16 @@ struct QuizView: View {
         }
     }
 
-    /// What the letter boxes show: the solved word, the finished copies, or what is being typed.
-    private func boxText(_ entry: VocabEntry) -> String {
-        if isSolved(entry) || (model.drill?.isFinished ?? false) { return entry.word }
-        return model.answer
+    /// The card is answered, or its copies are all typed.
+    private var isSolved: Bool {
+        if case .correct = model.phase { return true }
+        return model.drill?.isFinished ?? false
     }
 
-    private func fieldPrompt(_ entry: VocabEntry) -> String {
+    private var fieldPrompt: String {
         guard let d = model.drill else { return "Type the spelling ↩" }
         if d.isFinished { return "Got it ↩" }
         return "Type “\(d.word)” again (\(d.done + 1) of \(d.required)) ↩"
-    }
-
-    private func isSolved(_ entry: VocabEntry) -> Bool {
-        if case .correct(let e) = model.phase { return e == entry }
-        return false
     }
 
     private func boxLabel(_ entry: VocabEntry) -> String {
@@ -313,20 +299,12 @@ struct QuizView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Button { router.showStats() } label: { Image(systemName: "chart.bar.fill") }
-                .buttonStyle(GlassCircleStyle())
-                .help("Stats")
-            Button { router.showSettings() } label: { Image(systemName: "gearshape.fill") }
-                .buttonStyle(GlassCircleStyle())
-                .help("Settings")
-            Button { router.fixEnglish() } label: {
-                Label("Fix English  \(router.hotKeyLabel())", systemImage: "wand.and.stars")
-            }
-            .buttonStyle(.smallPill)
+            IconButton("chart.bar.fill", "Stats", action: router.showStats)
+            IconButton("gearshape.fill", "Settings", action: router.showSettings)
+            Button(action: router.fixEnglish) { Label("Fix English  \(router.hotKeyLabel())", systemImage: "wand.and.stars") }
+                .buttonStyle(.smallPill)
             Spacer()
-            Button { router.quit() } label: { Image(systemName: "power") }
-                .buttonStyle(GlassCircleStyle())
-                .help("Quit Gloss")
+            IconButton("power", "Quit Gloss", action: router.quit)
         }
         .glassGroup(spacing: 8)
     }
@@ -402,29 +380,27 @@ struct LetterBoxes: View {
     }
 
     @ViewBuilder private func cell(_ slot: LetterSlot, index: Int, size: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        switch slot {
-        case .separator:
+        if case .separator = slot {
             Color.clear.frame(width: size * 0.35, height: size * 1.3)
-        default:
+        } else {
+            let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            let look = look(slot, index)
             ZStack {
-                shape.fill(fill(slot, index))
-                shape.stroke(stroke(slot, index), lineWidth: 1)
+                shape.fill(look.fill)
+                shape.stroke(look.edge, lineWidth: 1)
                 switch slot {
-                case .typed(let c):
-                    Text(String(c))
-                        .font(.system(size: size * 0.66, weight: .bold, design: .monospaced))
+                case .typed(let letter):
+                    Text(String(letter))
                         .foregroundStyle(.white)
                         .transition(.scale(scale: 0.3).combined(with: .opacity))
-                        .id("\(index)\(c)")
-                case .hint(let c):
-                    Text(String(c))
-                        .font(.system(size: size * 0.66, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Theme.link.opacity(0.8))
+                        .id("\(index)\(letter)")
+                case .hint(let letter):
+                    Text(String(letter)).foregroundStyle(Theme.link.opacity(0.8))
                 default:
                     Capsule().fill(Color.white.opacity(0.25)).frame(width: size * 0.4, height: 2).offset(y: size * 0.42)
                 }
             }
+            .font(.system(size: size * 0.66, weight: .bold, design: .monospaced))
             .frame(width: size, height: size * 1.3)
             // A solved word hops box by box and glows; the boxes keep their size so long words don't crowd.
             .offset(y: solved ? -3 : 0)
@@ -433,27 +409,15 @@ struct LetterBoxes: View {
         }
     }
 
-    private func match(_ index: Int) -> Bool? {
-        guard let matches, index < matches.count else { return nil }
-        return matches[index]
-    }
-
-    private func fill(_ slot: LetterSlot, _ index: Int) -> Color {
-        if solved { return Theme.good.opacity(0.55) }
-        if let m = match(index) { return m ? Theme.good.opacity(0.45) : Theme.bad.opacity(0.6) }
-        switch slot {
-        case .typed: return Theme.accent.opacity(0.45)
-        default: return Color.white.opacity(0.06)
+    private func look(_ slot: LetterSlot, _ index: Int) -> (fill: Color, edge: Color) {
+        if solved { return (Theme.good.opacity(0.55), Theme.good) }
+        if let matches, index < matches.count, let right = matches[index] {
+            return right ? (Theme.good.opacity(0.45), Theme.good) : (Theme.bad.opacity(0.6), Theme.bad)
         }
-    }
-
-    private func stroke(_ slot: LetterSlot, _ index: Int) -> Color {
-        if solved { return Theme.good }
-        if let m = match(index) { return m ? Theme.good : Theme.bad }
-        switch slot {
-        case .typed: return Theme.accent.opacity(0.9)
-        case .hint: return Theme.link.opacity(0.5)
-        default: return Color.white.opacity(0.14)
+        return switch slot {
+        case .typed: (Theme.accent.opacity(0.45), Theme.accent.opacity(0.9))
+        case .hint: (.white.opacity(0.06), Theme.link.opacity(0.5))
+        default: (.white.opacity(0.06), .white.opacity(0.14))
         }
     }
 }
@@ -471,14 +435,14 @@ struct WrongAnswerView: View {
                 .font(.headline)
                 .symbolEffect(.bounce, value: popped)
             HStack(alignment: .center, spacing: 8) {
-                Text("Right").font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
-                RightSpelling(word: outcome.entry.word, wrong: outcome.wrongMask, popped: popped)
+                rowName("Right")
+                rightSpelling
                 Spacer(minLength: 0)
                 SpeakerButton(text: outcome.entry.word, size: 26)
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("You").font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
-                TypedSpelling(ops: outcome.diff)
+                rowName("You")
+                typedSpelling
             }
             if !outcome.entry.hint.isEmpty {
                 Label(outcome.entry.hint, systemImage: "lightbulb.fill")
@@ -500,53 +464,38 @@ struct WrongAnswerView: View {
         }
         .onAppear { withAnimation(Motion.spring.delay(0.15).scaled) { popped = true } }
     }
-}
 
-struct RightSpelling: View {
-    let word: String
-    let wrong: [Bool]
-    var popped = true
+    private func rowName(_ name: String) -> some View {
+        Text(name).font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+    }
 
-    var body: some View {
+    private var rightSpelling: some View {
         HStack(spacing: 1) {
-            ForEach(Array(word.enumerated()), id: \.offset) { i, ch in
-                let bad = i < wrong.count && wrong[i]
-                Text(String(ch))
-                    .font(.system(size: 22, weight: bad ? .heavy : .semibold, design: .monospaced))
-                    .foregroundStyle(bad ? Color.white : Theme.good)
+            ForEach(Array(zip(outcome.entry.word, outcome.wrongMask).enumerated()), id: \.offset) { i, letter in
+                Text(String(letter.0))
+                    .font(.system(size: 22, weight: letter.1 ? .heavy : .semibold, design: .monospaced))
+                    .foregroundStyle(letter.1 ? Color.white : Theme.good)
                     .padding(.horizontal, 2)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(bad ? Theme.bad.opacity(0.85) : Color.clear))
-                    .scaleEffect(bad && popped ? 1.15 : 1)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(letter.1 ? Theme.bad.opacity(0.85) : .clear))
+                    .scaleEffect(letter.1 && popped ? 1.15 : 1)
                     .animation(Motion.spring.delay(Double(i) * 0.02).scaled, value: popped)
             }
         }
-        .accessibilityLabel(word)
+        .accessibilityLabel(outcome.entry.word)
     }
-}
 
-struct TypedSpelling: View {
-    let ops: [DiffOp]
-
-    var body: some View {
+    private var typedSpelling: some View {
         HStack(spacing: 1) {
-            ForEach(Array(ops.enumerated()), id: \.offset) { _, op in
-                switch op {
-                case .same(let c):
-                    letter(String(c), color: .secondary, strike: false)
-                case .substituted(_, let t), .extra(let t):
-                    letter(String(t), color: Theme.bad, strike: true)
-                case .missing:
-                    letter("_", color: Theme.warn, strike: false)
+            ForEach(Array(outcome.diff.enumerated()), id: \.offset) { _, step in
+                switch step {
+                case .same(let letter): Text(String(letter)).foregroundStyle(.secondary)
+                case .substituted(_, let letter), .extra(let letter):
+                    Text(String(letter)).strikethrough(color: Theme.bad).foregroundStyle(Theme.bad)
+                case .missing: Text("_").foregroundStyle(Theme.warn)
                 }
             }
         }
-    }
-
-    private func letter(_ s: String, color: Color, strike: Bool) -> some View {
-        Text(s)
-            .font(.system(size: 16, weight: .medium, design: .monospaced))
-            .strikethrough(strike, color: Theme.bad)
-            .foregroundStyle(color)
+        .font(.system(size: 16, weight: .medium, design: .monospaced))
     }
 }
 
@@ -562,28 +511,28 @@ struct PracticeMenu: View {
                 Text("Doesn't change your schedule").font(.caption2).foregroundStyle(.secondary)
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                option("Hardest \(Practice.roundSize)", "flame.fill", "Words you miss most", [Theme.warn, Theme.bad],
+                option("Hardest \(Practice.roundSize)", "flame.fill", "Words you miss most", (Theme.warn, Theme.bad),
                        enabled: model.practiceCount(.hardest) > 0) { model.startPractice(.hardest) }
-                option("Random \(Practice.roundSize)", "shuffle", "A mixed review", [Theme.link, Theme.blue],
+                option("Random \(Practice.roundSize)", "shuffle", "A mixed review", (Theme.link, Theme.blue),
                        enabled: model.practiceCount(.random) > 0) { model.startPractice(.random) }
                 let todayCount = model.practiceCount(.today)
                 option("Today's words", "arrow.counterclockwise", todayCount == 0 ? "None answered yet" : "\(todayCount) answered today",
-                       [Theme.good, Theme.blue], enabled: todayCount > 0) { model.startPractice(.today) }
+                       (Theme.good, Theme.blue), enabled: todayCount > 0) { model.startPractice(.today) }
                 let unseen = model.unseenCount
                 option(unseen == 0 ? "Learn new" : "Learn \(min(Practice.roundSize, unseen)) new", "sparkles",
                        unseen == 0 ? "You've seen every card" : "Adds them to your schedule",
-                       [Theme.violet, Theme.accent], enabled: unseen > 0) { model.learnMoreNew() }
+                       (Theme.violet, Theme.accent), enabled: unseen > 0) { model.learnMoreNew() }
             }
         }
     }
 
-    private func option(_ title: String, _ icon: String, _ subtitle: String, _ colors: [Color],
+    private func option(_ title: String, _ icon: String, _ subtitle: String, _ colors: (Color, Color),
                         enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .foregroundStyle(.diagonal(colors.0, colors.1))
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 13, weight: .bold))

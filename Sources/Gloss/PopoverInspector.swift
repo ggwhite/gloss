@@ -2,76 +2,66 @@ import AppKit
 
 /// `--inspect-popover <file.txt>`: opens the menu bar popover invisibly (alpha 0), writes its window
 /// and view structure plus a PNG beside the file, then quits. Used to fix the popover's shape.
+/// `--switch-quiz` also notes the window's frame before, during and after the quiz.
 @MainActor
 enum PopoverInspector {
     static var outputPath: String?
 
     static func start() {
         guard let path = outputPath else { return }
-        var observer: NSObjectProtocol?
-        observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: nil) { note in
+        let hiding = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: nil) { note in
             MainActor.assumeIsolated {
-                guard let w = note.object as? NSWindow, !String(describing: type(of: w)).contains("StatusBar") else { return }
-                w.alphaValue = 0
+                if let window = note.object as? NSWindow, !isStatusBar(window) { window.alphaValue = 0 }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            guard let button = statusButton() else { write("no status button", to: path); exit(1) }
+        Task {
+            await Harness.wait(1)
+            guard let button = NSApp.windows.filter(isStatusBar).lazy.compactMap({ statusButton(in: $0.contentView) }).first else {
+                Harness.write(Data("no status button".utf8), to: path)
+                exit(1)
+            }
             button.performClick(nil)
-            var measured = ""
-            let pop = { NSApp.windows.first(where: { String(describing: type(of: $0)).contains("MenuBarExtra") }) }
-            let note = { (label: String) in
-                if let w = pop() { measured += "\(label) frame=\(w.frame) top=\(w.frame.maxY)\n" }
+            var report = ""
+            @MainActor func note(_ label: String, after seconds: Double) async {
+                await Harness.wait(seconds)
+                guard let popover = NSApp.windows.first(where: { "\(type(of: $0))".contains("MenuBarExtra") }) else { return }
+                report += "\(label) frame=\(popover.frame) top=\(popover.frame.maxY)\n"
             }
-            let switching = CommandLine.arguments.contains("--switch-quiz")
-            if switching {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { note("OVERVIEW"); AppDelegate.current?.model.showingQuiz = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { note("QUIZ    "); AppDelegate.current?.model.showingQuiz = false }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { note("BACK    ") }
+            if CommandLine.arguments.contains("--switch-quiz") {
+                await note("OVERVIEW", after: 0.8)
+                AppDelegate.current?.model.showingQuiz = true
+                await note("QUIZ    ", after: 1.2)
+                AppDelegate.current?.model.showingQuiz = false
+                await note("BACK    ", after: 1.2)
+                await Harness.wait(0.4)
+            } else {
+                await Harness.wait(1)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + (switching ? 3.6 : 1.0)) {
-                var out = measured
-                for w in NSApp.windows where w.isVisible {
-                    out += "WINDOW \(type(of: w)) frame=\(w.frame) opaque=\(w.isOpaque) bg=\(String(describing: w.backgroundColor)) style=\(w.styleMask.rawValue) shadow=\(w.hasShadow) level=\(w.level.rawValue)\n"
-                    if let frameView = w.contentView?.superview { dump(frameView, depth: 1, into: &out) }
-                    if !String(describing: type(of: w)).contains("StatusBar"), let cv = w.contentView {
-                        w.alphaValue = 1
-                        if let rep = cv.bitmapImageRepForCachingDisplay(in: cv.bounds) {
-                            cv.cacheDisplay(in: cv.bounds, to: rep)
-                            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path + ".png"))
-                        }
-                        w.alphaValue = 0
-                    }
+            NotificationCenter.default.removeObserver(hiding)
+            for window in NSApp.windows where window.isVisible {
+                report += "WINDOW \(type(of: window)) frame=\(window.frame) opaque=\(window.isOpaque) bg=\(String(describing: window.backgroundColor)) style=\(window.styleMask.rawValue) shadow=\(window.hasShadow) level=\(window.level.rawValue)\n"
+                if let frameView = window.contentView?.superview { describe(frameView, depth: 1, into: &report) }
+                if !isStatusBar(window), let content = window.contentView {
+                    window.alphaValue = 1
+                    Harness.write(Harness.picture(of: content)?.representation(using: .png, properties: [:]), to: path + ".png")
+                    window.alphaValue = 0
                 }
-                if let observer { NotificationCenter.default.removeObserver(observer) }
-                write(out, to: path)
-                exit(0)
             }
+            Harness.write(Data(report.utf8), to: path)
+            exit(0)
         }
     }
 
-    private static func statusButton() -> NSStatusBarButton? {
-        for w in NSApp.windows where String(describing: type(of: w)).contains("StatusBar") {
-            if let b = find(NSStatusBarButton.self, in: w.contentView) { return b }
-        }
-        return nil
+    private static func isStatusBar(_ window: NSWindow) -> Bool { "\(type(of: window))".contains("StatusBar") }
+
+    private static func statusButton(in view: NSView?) -> NSStatusBarButton? {
+        view as? NSStatusBarButton ?? view?.subviews.lazy.compactMap(statusButton).first
     }
 
-    private static func find<T: NSView>(_ t: T.Type, in v: NSView?) -> T? {
-        guard let v else { return nil }
-        if let hit = v as? T { return hit }
-        for s in v.subviews { if let hit = find(t, in: s) { return hit } }
-        return nil
-    }
-
-    private static func dump(_ v: NSView, depth: Int, into out: inout String) {
+    private static func describe(_ view: NSView, depth: Int, into report: inout String) {
         guard depth < 7 else { return }
-        let layer = v.layer.map { " layer.corner=\($0.cornerRadius) masks=\($0.masksToBounds)" } ?? ""
-        out += String(repeating: "  ", count: depth) + "\(type(of: v)) frame=\(v.frame) hidden=\(v.isHidden)\(layer)\n"
-        for s in v.subviews { dump(s, depth: depth + 1, into: &out) }
-    }
-
-    private static func write(_ s: String, to path: String) {
-        try? s.write(toFile: path, atomically: true, encoding: .utf8)
+        let layer = view.layer.map { " layer.corner=\($0.cornerRadius) masks=\($0.masksToBounds)" } ?? ""
+        report += String(repeating: "  ", count: depth) + "\(type(of: view)) frame=\(view.frame) hidden=\(view.isHidden)\(layer)\n"
+        for subview in view.subviews { describe(subview, depth: depth + 1, into: &report) }
     }
 }

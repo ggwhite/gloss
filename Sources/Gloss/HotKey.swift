@@ -13,34 +13,28 @@ struct HotKeyCombo: Codable, Equatable {
     /// ⌃⌥G: open the Gloss overview.
     static let openDefault = HotKeyCombo(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(controlKey | optionKey), key: "G")
 
-    var display: String {
-        var s = ""
-        if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
-        if modifiers & UInt32(optionKey) != 0 { s += "⌥" }
-        if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
-        if modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
-        return s + key
-    }
+    private static let modifierKeys: [(symbol: String, flag: NSEvent.ModifierFlags, carbon: Int)] = [
+        ("⌃", .control, controlKey), ("⌥", .option, optionKey), ("⇧", .shift, shiftKey), ("⌘", .command, cmdKey),
+    ]
 
-    /// Builds a combo from a key press; nil when no modifier (other than Shift) is held.
-    init?(event: NSEvent) {
-        let f = event.modifierFlags
-        var m: UInt32 = 0
-        if f.contains(.control) { m |= UInt32(controlKey) }
-        if f.contains(.option) { m |= UInt32(optionKey) }
-        if f.contains(.shift) { m |= UInt32(shiftKey) }
-        if f.contains(.command) { m |= UInt32(cmdKey) }
-        guard m & ~UInt32(shiftKey) != 0 else { return nil }
-        keyCode = UInt32(event.keyCode)
-        modifiers = m
-        key = (event.charactersIgnoringModifiers ?? "?").uppercased()
-        if key.isEmpty || key == " " { key = event.keyCode == UInt16(kVK_Space) ? "Space" : "#\(event.keyCode)" }
+    var display: String {
+        Self.modifierKeys.filter { modifiers & UInt32($0.carbon) != 0 }.map(\.symbol).joined() + key
     }
 
     init(keyCode: UInt32, modifiers: UInt32, key: String) {
         self.keyCode = keyCode
         self.modifiers = modifiers
         self.key = key
+    }
+
+    /// Builds a combo from a key press; nil when no modifier (other than Shift) is held.
+    init?(event: NSEvent) {
+        let held = Self.modifierKeys.filter { event.modifierFlags.contains($0.flag) }
+        guard held.contains(where: { $0.flag != .shift }) else { return nil }
+        keyCode = UInt32(event.keyCode)
+        modifiers = held.reduce(0) { $0 | UInt32($1.carbon) }
+        key = (event.charactersIgnoringModifiers ?? "?").uppercased()
+        if key.isEmpty || key == " " { key = event.keyCode == UInt16(kVK_Space) ? "Space" : "#\(event.keyCode)" }
     }
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 import GlossCore
+import os
 
 /// Runs Claude Code for Fix My English and for looking up new words.
 ///
@@ -36,28 +37,61 @@ enum ClaudeRunner {
     /// For the self-test: a stand-in `claude` (path and PATH) instead of the real one.
     nonisolated(unsafe) static var override: (path: String, pathEnv: String)?
 
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var located: (path: String, pathEnv: String)?
-    nonisolated(unsafe) private static var spare: WarmClaude?
+    private struct Shared {
+        /// Where `claude` is, and the PATH it needs.
+        var located: (path: String, pathEnv: String)?
+        /// The Claude that waits for the next question.
+        var spare: WarmClaude?
+        /// How many spares in a row ended soon after starting.
+        var quickExits = 0
+    }
+    private static let shared = OSAllocatedUnfairLock(uncheckedState: Shared())
 
     // MARK: Asking
 
     static func fix(_ text: String) async throws -> FixResult {
-        try FixPrompt.parse(try await ask(FixPrompt.build(for: text)))
+        try FixPrompt.parse(await ask(FixPrompt.build(for: text)))
     }
 
     static func lookUp(_ word: String) async throws -> WordLookup {
-        try WordLookup.parse(try await ask(WordLookup.prompt(for: word)))
+        try WordLookup.parse(await ask(WordLookup.prompt(for: word)))
     }
 
     /// Sends one question and returns Claude's text answer.
     static func ask(_ prompt: String) async throws -> String {
         try await Task.detached(priority: .userInitiated) {
-            let claude: WarmClaude
-            if let s = takeSpare() { claude = s } else { claude = try start() }
+            var spare = takeSpare()
+            if let old = spare, !isFresh(old) {
+                old.stop()
+                spare = nil
+            }
+            let claude = try spare ?? start()
             defer { claude.stop(); prewarm() }
-            return try claude.ask(prompt, timeout: FixPrompt.timeout)
+            return try await claude.ask(prompt, timeout: FixPrompt.timeout)
         }.value
+    }
+
+    // MARK: The waiting Claude
+
+    /// Whether a started Claude is waiting (Settings shows it).
+    static var isReady: Bool { sparePID != nil }
+
+    /// The waiting Claude's process id.
+    static var sparePID: Int32? {
+        shared.withLockUnchecked { $0.spare.flatMap { $0.isAlive ? $0.pid : nil } }
+    }
+
+    static func stopSpare() { takeSpare()?.stop() }
+
+    private static func takeSpare() -> WarmClaude? {
+        shared.withLockUnchecked { shared in
+            defer { shared.spare = nil }
+            return shared.spare
+        }
+    }
+
+    private static func isFresh(_ claude: WarmClaude) -> Bool {
+        claude.isAlive && claude.model == model && Date().timeIntervalSince(claude.started) < spareMaxAge
     }
 
     /// Starts a waiting Claude when there is none (or it is old, or for another model).
@@ -67,33 +101,30 @@ enum ClaudeRunner {
     }
 
     private static func refreshSpare() {
-        lock.lock()
-        let fresh = spare.map { $0.isAlive && $0.model == model && Date().timeIntervalSince($0.started) < spareMaxAge } ?? false
-        lock.unlock()
-        guard !fresh, let next = try? start() else { return }
+        let spare = shared.withLockUnchecked { $0.spare }
+        if let spare, isFresh(spare) { return }
+        guard let next = try? start() else { return }
         next.onExit = { [weak next] in if let next { spareExited(next) } }
-        lock.lock()
-        let old = spare
-        spare = next
-        lock.unlock()
+        let old = shared.withLockUnchecked { shared in
+            defer { shared.spare = next }
+            return shared.spare
+        }
         old?.stop()
     }
 
-    nonisolated(unsafe) private static var quickExits = 0
-
     /// The waiting Claude ended by itself (an update, a crash, a time-out): start another one.
     /// One that ends within 30 s of starting (say, not logged in) waits longer each time: 15 s, 30 s … 5 min.
-    private static func spareExited(_ w: WarmClaude) {
-        lock.lock()
-        guard spare === w else { lock.unlock(); return }   // used for a question, or already replaced
-        spare = nil
-        let lived = Date().timeIntervalSince(w.started)
-        // Failing by itself soon after starting backs off; being ended from outside (a signal) does not.
-        let failedEarly = lived < 30 && !w.endedBySignal && w.exitStatus != 0
-        quickExits = failedEarly ? quickExits + 1 : 0
-        let delay = quickExits == 0 ? 2.0 : min(300, 15 * pow(2, Double(quickExits - 1)))
-        lock.unlock()
-        w.stop()
+    private static func spareExited(_ claude: WarmClaude) {
+        let delay: Double? = shared.withLockUnchecked { shared in
+            guard shared.spare === claude else { return nil } // used for a question, or already replaced
+            shared.spare = nil
+            // Failing by itself soon after starting backs off; being ended from outside (a signal) does not.
+            let failedEarly = Date().timeIntervalSince(claude.started) < 30 && claude.failed
+            shared.quickExits = failedEarly ? shared.quickExits + 1 : 0
+            return failedEarly ? min(300, 15 * pow(2, Double(shared.quickExits - 1))) : 2
+        }
+        guard let delay else { return }
+        claude.stop()
         guard keepWarm else { return }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { refreshSpare() }
     }
@@ -101,84 +132,45 @@ enum ClaudeRunner {
     /// Ends waiting Claude processes left by an earlier Gloss: their parent is gone (parent id 1) and they
     /// carry exactly Gloss's flags. Claude does not quit when its input closes, so they would stay forever.
     static func endOrphans() {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/ps")
-        p.arguments = ["-ww", "-axo", "pid=,ppid=,command="]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        let flags = WarmClaude.arguments(model: "").dropLast()   // every flag except the model name
-        let signature = flags.filter { $0.hasPrefix("--") }
-        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
-            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard parts.count == 3, let pid = Int32(parts[0]), parts[1] == "1" else { continue }
-            let command = String(parts[2])
-            guard command.contains("claude"), signature.allSatisfy({ command.contains($0) }) else { continue }
+        let flags = WarmClaude.arguments(model: "").filter { $0.hasPrefix("--") }
+        for line in output(of: "/bin/ps", "-ww", "-axo", "pid=,ppid=,command=").split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 2)
+            guard parts.count == 3, let pid = Int32(parts[0]), parts[1] == "1", parts[2].contains("claude"),
+                  flags.allSatisfy(parts[2].contains) else { continue }
             kill(pid, SIGTERM)
         }
     }
 
-    /// The waiting Claude's process id (Settings and the self-test).
-    static var sparePID: Int32? {
-        lock.lock(); defer { lock.unlock() }
-        return spare.flatMap { $0.isAlive ? $0.pid : nil }
-    }
-
-    static func stopSpare() {
-        lock.lock()
-        let old = spare
-        spare = nil
-        lock.unlock()
-        old?.stop()
-    }
-
-    /// Whether a started Claude is waiting (Settings shows it).
-    static var isReady: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return spare?.isAlive ?? false
-    }
-
-    private static func takeSpare() -> WarmClaude? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let s = spare else { return nil }
-        spare = nil
-        guard s.isAlive, s.model == model, Date().timeIntervalSince(s.started) < spareMaxAge else { s.stop(); return nil }
-        return s
-    }
+    // MARK: Starting
 
     private static func start() throws -> WarmClaude {
-        let c = try locate()
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = c.pathEnv
-        return try WarmClaude(executable: URL(fileURLWithPath: c.path), model: model, env: env)
+        let claude = try locate()
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = claude.pathEnv
+        return try WarmClaude(executable: URL(fileURLWithPath: claude.path), model: model, environment: environment)
     }
 
     /// Finds `claude` with a login shell, the same way Terminal would.
     private static func locate() throws -> (path: String, pathEnv: String) {
-        if let override { return override }
-        lock.lock()
-        if let located, FileManager.default.isExecutableFile(atPath: located.path) { lock.unlock(); return located }
-        lock.unlock()
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", "command -v claude; echo \"$PATH\""]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        try p.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
-        guard lines.count >= 2, lines[0].hasPrefix("/"), FileManager.default.isExecutableFile(atPath: lines[0]) else {
-            throw Failure.notFound
-        }
+        let isRunnable = FileManager.default.isExecutableFile(atPath:)
+        if let known = override ?? shared.withLockUnchecked({ $0.located }), isRunnable(known.path) { return known }
+        let lines = output(of: "/bin/zsh", "-lc", "command -v claude; echo \"$PATH\"").split(separator: "\n").map(String.init)
+        guard lines.count >= 2, lines[0].hasPrefix("/"), isRunnable(lines[0]) else { throw Failure.notFound }
         let found = (path: lines[0], pathEnv: lines[lines.count - 1])
-        lock.lock(); located = found; lock.unlock()
+        shared.withLockUnchecked { $0.located = found }
         return found
+    }
+
+    /// What a command prints; empty when it cannot run.
+    private static func output(of command: String, _ arguments: String...) -> String {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: command)
+        process.arguments = arguments
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        defer { process.waitUntilExit() }
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     }
 }
 
@@ -188,18 +180,15 @@ final class WarmClaude: @unchecked Sendable {
     let started = Date()
     /// Called when the process ends, for whatever reason.
     var onExit: (() -> Void)?
-    var pid: Int32 { process.processIdentifier }
-    var endedBySignal: Bool { !process.isRunning && process.terminationReason == .uncaughtSignal }
-    var exitStatus: Int32 { process.isRunning ? 0 : process.terminationStatus }
     private let process = Process()
     private let input = Pipe()
-    private let output = Pipe()
-    private let errors = Pipe()
-    private let lock = NSLock()
-    private var buffer = Data()
-    private var resultLine: [String: Any]?
-    private var errText = ""
-    private let done = DispatchSemaphore(value: 0)
+    private let output = AsyncStream.makeStream(of: Data.self)
+    private let errors = OSAllocatedUnfairLock(initialState: "")
+
+    var pid: Int32 { process.processIdentifier }
+    var isAlive: Bool { process.isRunning }
+    /// Ended by itself with an error (not by a signal).
+    var failed: Bool { !process.isRunning && process.terminationReason == .exit && process.terminationStatus != 0 }
 
     static func arguments(model: String) -> [String] {
         ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -207,89 +196,83 @@ final class WarmClaude: @unchecked Sendable {
          "--effort", "low", "--no-session-persistence", "--model", model]
     }
 
-    init(executable: URL, model: String, env: [String: String]) throws {
+    init(executable: URL, model: String, environment: [String: String]) throws {
         self.model = model
         process.executableURL = executable
         process.arguments = Self.arguments(model: model)
-        process.environment = env
+        process.environment = environment
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         process.standardInput = input
-        process.standardOutput = output
-        process.standardError = errors
-        // An empty read means the pipe reached its end (Claude exited). The handler must be removed then:
-        // it is called again and again at end of file, which spins a CPU core.
-        output.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil; return }
-            self?.received(d)
+        process.standardOutput = Self.pipe { [output] in output.continuation.yield($0) }
+        process.standardError = Self.pipe { [errors] data in
+            errors.withLock { $0 += String(decoding: data, as: UTF8.self) }
         }
-        errors.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil; return }
-            guard let self else { return }
-            self.lock.lock(); self.errText += String(decoding: d, as: UTF8.self); self.lock.unlock()
-        }
-        process.terminationHandler = { [weak self] _ in
-            self?.done.signal()
-            DispatchQueue.global().async { self?.onExit?() }
+        process.terminationHandler = { [weak self, output] _ in
+            // The last output may still be on its way.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) {
+                output.continuation.finish()
+                self?.onExit?()
+            }
         }
         try process.run()
     }
 
-    var isAlive: Bool { process.isRunning }
+    private static func pipe(_ receive: @escaping @Sendable (Data) -> Void) -> Pipe {
+        let pipe = Pipe()
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            // An empty read means the pipe reached its end (Claude exited). The handler must be removed then:
+            // it is called again and again at end of file, which spins a CPU core.
+            if data.isEmpty { handle.readabilityHandler = nil } else { receive(data) }
+        }
+        return pipe
+    }
 
-    /// Sends the question and waits for Claude's result.
-    func ask(_ prompt: String, timeout: TimeInterval) throws -> String {
-        let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": prompt]]
-        var line = try JSONSerialization.data(withJSONObject: message)
-        line.append(0x0A)
-        do {
-            try input.fileHandleForWriting.write(contentsOf: line)
-        } catch {
-            throw ClaudeRunner.Failure.failed(stderrText().isEmpty ? "Claude stopped before the question." : stderrText())
+    private struct Reply: Decodable {
+        var type: String?
+        var subtype: String?
+        var is_error: Bool?
+        var result: String?
+    }
+
+    /// Sends the question and waits for Claude's result: the `{"type":"result", ...}` line.
+    func ask(_ prompt: String, timeout: TimeInterval) async throws -> String {
+        let question: [String: Any] = ["type": "user", "message": ["role": "user", "content": prompt]]
+        let line = try JSONSerialization.data(withJSONObject: question) + Data("\n".utf8)
+        guard (try? input.fileHandleForWriting.write(contentsOf: line)) != nil else {
+            throw failure("Claude stopped before the question.")
         }
-        guard done.wait(timeout: .now() + timeout) == .success else { throw ClaudeRunner.Failure.timedOut }
-        lock.lock()
-        let r = resultLine
-        lock.unlock()
-        guard let r else {
-            throw ClaudeRunner.Failure.failed(stderrText().isEmpty ? "Claude ended without an answer." : stderrText())
+        let end = Date().addingTimeInterval(timeout)
+        let timer = Task { [output] in
+            try await Task.sleep(for: .seconds(timeout))
+            output.continuation.finish()
         }
-        let text = r["result"] as? String ?? ""
-        if (r["is_error"] as? Bool) == true || (r["subtype"] as? String).map({ $0 != "success" }) == true {
-            throw ClaudeRunner.Failure.failed(text.isEmpty ? (r["subtype"] as? String ?? "error") : text)
+        defer { timer.cancel() }
+        var buffer = Data()
+        for await data in output.stream {
+            buffer.append(data)
+            while let newline = buffer.firstIndex(of: 0x0A) {
+                let line = buffer[..<newline]
+                buffer = Data(buffer[(newline + 1)...])
+                guard let reply = try? JSONDecoder().decode(Reply.self, from: line), reply.type == "result" else { continue }
+                let text = reply.result ?? "", subtype = reply.subtype ?? "success"
+                guard reply.is_error != true, subtype == "success" else {
+                    throw ClaudeRunner.Failure.failed(text.isEmpty ? reply.subtype ?? "error" : text)
+                }
+                return text
+            }
         }
-        return text
+        throw Date() < end ? failure("Claude ended without an answer.") : .timedOut
+    }
+
+    /// Claude's own error text, or `reason` when it gave none.
+    private func failure(_ reason: String) -> ClaudeRunner.Failure {
+        let text = errors.withLock { $0 }
+        return .failed(text.isEmpty ? reason : text)
     }
 
     func stop() {
-        output.fileHandleForReading.readabilityHandler = nil
-        errors.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
-    }
-
-    private func stderrText() -> String {
-        lock.lock(); defer { lock.unlock() }
-        return errText
-    }
-
-    /// Collects stdout lines; the `{"type":"result", ...}` line ends the question.
-    private func received(_ data: Data) {
-        guard !data.isEmpty else { return }
-        lock.lock()
-        buffer.append(data)
-        var found: [String: Any]?
-        while let nl = buffer.firstIndex(of: 0x0A) {
-            let lineData = buffer[buffer.startIndex..<nl]
-            buffer.removeSubrange(buffer.startIndex...nl)
-            if let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-               obj["type"] as? String == "result" {
-                found = obj
-            }
-        }
-        if let found, resultLine == nil { resultLine = found }
-        lock.unlock()
-        if found != nil { done.signal() }
     }
 }

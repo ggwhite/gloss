@@ -21,7 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var bag: Set<AnyCancellable> = []
     private var terminationSignal: DispatchSourceSignal?
 
-    func applicationWillTerminate(_ notification: Notification) {
+    func applicationWillTerminate(_ notification: Notification) { Self.finish() }
+
+    private static func finish() {
         ClaudeRunner.stopSpare()
         AppModel.finishSaving()
     }
@@ -32,17 +34,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.appearance = Theme.darkAppearance
         router.showStats = { [weak self] in self?.open(.stats) }
         router.showSettings = { [weak self] in self?.open(.settings) }
-        router.fixEnglish = { [weak self] in self?.fix.trigger() }
-        router.hotKeyLabel = { [weak self] in self?.settings.hotKey.display ?? "" }
-        router.openHotKeyLabel = { [weak self] in self?.settings.openHotKey.display ?? "" }
         router.showOverview = { [weak self] in self?.open(.overview) }
         router.showAddWord = { [weak self] in self?.open(.addWord) }
+        router.fixEnglish = { [weak self] in self?.fix.trigger() }
+        router.hotKeyLabel = { [settings] in settings.hotKey.display }
+        router.openHotKeyLabel = { [settings] in settings.openHotKey.display }
 
         // A waiting Claude must not outlive Gloss: end any left by an earlier copy, and end ours on quit.
         DispatchQueue.global(qos: .utility).async { ClaudeRunner.endOrphans() }
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        term.setEventHandler { ClaudeRunner.stopSpare(); AppModel.finishSaving(); exit(0) }
+        term.setEventHandler {
+            Self.finish()
+            exit(0)
+        }
         term.resume()
         terminationSignal = term
 
@@ -132,41 +137,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Creates the main window once; later calls bring it to the front.
     func showMain() {
-        let window: NSWindow
-        if let w = mainWindow {
-            window = w
-        } else {
-            let root = MainWindowView()
-                .environmentObject(model)
-                .environmentObject(router)
-                .environmentObject(nav)
-                .tint(Theme.accent)
-                .background(AnimatedWash().ignoresSafeArea())
-                .trackWindowVisibility()
-                .background(WindowGlassBackground().ignoresSafeArea())
-            let host = NSHostingController(rootView: root)
-            host.sizingOptions = [.minSize]
-            window = NSWindow(contentViewController: host)
-            window.title = "Gloss"
-            window.setContentSize(NSSize(width: 1000, height: 760))
-            window.setFrameAutosaveName("GlossMainWindow")
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.isMovableByWindowBackground = true
-            window.appearance = Theme.darkAppearance
-            window.isReleasedWhenClosed = false
-            if !window.setFrameUsingName("GlossMainWindow") { window.center() }
-            mainWindow = window
-            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
-                                                   queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setInAppSwitcher(false) }
-            }
-        }
+        let window = mainWindow ?? makeMainWindow()
+        mainWindow = window
         setInAppSwitcher(true)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeMainWindow() -> NSWindow {
+        let host = NSHostingController(rootView: MainWindowView()
+            .environmentObject(model)
+            .environmentObject(router)
+            .environmentObject(nav)
+            .tint(Theme.accent)
+            .background(AnimatedWash().ignoresSafeArea())
+            .trackWindowVisibility()
+            .background(WindowGlassBackground().ignoresSafeArea()))
+        host.sizingOptions = [.minSize]
+        let window = NSWindow(contentViewController: host)
+        window.title = "Gloss"
+        window.setContentSize(NSSize(width: 1000, height: 760))
+        window.setFrameAutosaveName("GlossMainWindow")
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isMovableByWindowBackground = true
+        window.appearance = Theme.darkAppearance
+        window.isReleasedWhenClosed = false
+        if !window.setFrameUsingName("GlossMainWindow") { window.center() }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setInAppSwitcher(false) }
+        }
+        return window
     }
 }

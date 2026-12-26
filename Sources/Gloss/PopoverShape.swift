@@ -25,22 +25,16 @@ struct PopoverWindowShaper: NSViewRepresentable {
             apply()
         }
 
-        private var isMenuBarPopover: Bool {
-            guard let window else { return false }
-            return String(describing: type(of: window)).contains("MenuBarExtra")
-        }
-
         func apply() {
-            guard let window, isMenuBarPopover, let frameView = window.contentView?.superview else { return }
+            guard let window, "\(type(of: window))".contains("MenuBarExtra"),
+                  let frameView = window.contentView?.superview else { return }
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = true
             frameView.wantsLayer = true
-            if let layer = frameView.layer {
-                layer.cornerRadius = Theme.popoverRadius
-                layer.cornerCurve = .continuous
-                layer.masksToBounds = true
-            }
+            frameView.layer?.cornerRadius = Theme.popoverRadius
+            frameView.layer?.cornerCurve = .continuous
+            frameView.layer?.masksToBounds = true
             fitHeight()
             window.invalidateShadow()
         }
@@ -48,19 +42,13 @@ struct PopoverWindowShaper: NSViewRepresentable {
         /// Makes the window exactly as tall as the content, keeping its top edge where it is.
         private func fitHeight() {
             guard let window, contentHeight > 1 else { return }
-            var f = window.frame
-            guard abs(f.height - contentHeight) > 0.5 else { return }
-            let top = f.maxY
-            f.size.height = contentHeight
-            f.origin.y = top - contentHeight
-            window.setFrame(f, display: true, animate: false)
+            var frame = window.frame
+            guard abs(frame.height - contentHeight) > 0.5 else { return }
+            frame.origin.y = frame.maxY - contentHeight
+            frame.size.height = contentHeight
+            window.setFrame(frame, display: true, animate: false)
         }
     }
-}
-
-private struct PopoverHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// Measures the content, then hands its height to the window shaper.
@@ -70,13 +58,10 @@ private struct PopoverChrome: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.popoverRadius, style: .continuous)
         content
-            .background(GeometryReader { g in Color.clear.preference(key: PopoverHeightKey.self, value: g.size.height) })
-            .onPreferenceChange(PopoverHeightKey.self) { h in
-                if abs(h - height) > 0.5 { height = h }
-            }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
             .background(AnimatedWash().clipShape(shape))
             .clipShape(shape)
-            .overlay(shape.stroke(.down(Color.white.opacity(0.28), Color.white.opacity(0.06)), lineWidth: 1))
+            .overlay(shape.stroke(.down(.white.opacity(0.28), .white.opacity(0.06)), lineWidth: 1))
             .background(PopoverWindowShaper(contentHeight: height))
     }
 }
