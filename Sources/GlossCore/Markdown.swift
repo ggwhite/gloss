@@ -1,79 +1,134 @@
 import Foundation
 
-/// Small helpers for the subset of Markdown that appears in the vault tables.
+extension StringProtocol {
+    /// Without the white space around it.
+    var trimmed: String {
+        guard let start = firstIndex(where: { !$0.isWhitespace }),
+              let end = lastIndex(where: { !$0.isWhitespace }) else { return "" }
+        return String(self[start...end])
+    }
+}
+
+/// Small helpers for the subset of Markdown that appears in the vault notes. Every marker is ASCII, so the
+/// scans look at UTF-8 bytes, which is many times faster than going character by character.
 public enum Markdown {
+    private static let link = try! NSRegularExpression(pattern: #"\[([^\]]*)\]\([^)]*\)"#)
+    private static let emphasis = try! NSRegularExpression(pattern: #"(?<![\w*])[*_]([^*_\s][^*_]*?)[*_](?![\w*])"#)
+
     /// Removes emphasis markers, code ticks, strike-through, links and HTML line breaks.
     public static func strip(_ text: String) -> String {
         var s = text
-        for br in ["<br>", "<br/>", "<br />"] { s = s.replacingOccurrences(of: br, with: " ") }
-        s = s.replacingOccurrences(of: "\\|", with: "|")
-        if let re = try? NSRegularExpression(pattern: #"\[([^\]]*)\]\([^)]*\)"#) {
-            s = re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "$1")
+        // Most cells have no marker at all, so look for its first byte before the slow replacing.
+        func has(_ byte: Unicode.Scalar) -> Bool { s.utf8.contains(UInt8(ascii: byte)) }
+        func replace(_ marker: String, with plain: String = "") {
+            if s.utf8.contains(marker.utf8.first!) { s = s.replacingOccurrences(of: marker, with: plain) }
         }
-        for marker in ["**", "__", "~~", "`"] {
-            s = s.replacingOccurrences(of: marker, with: "")
+        func unwrap(_ pattern: NSRegularExpression) {
+            s = pattern.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "$1")
         }
-        if let re = try? NSRegularExpression(pattern: #"(?<![\w*])[*_]([^*_\s][^*_]*?)[*_](?![\w*])"#) {
-            s = re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "$1")
-        }
+        for lineBreak in ["<br>", "<br/>", "<br />"] { replace(lineBreak, with: " ") }
+        replace("\\|", with: "|")
+        if has("[") { unwrap(link) }
+        for marker in ["**", "__", "~~", "`"] { replace(marker) }
+        if has("*") || has("_") { unwrap(emphasis) }
         return collapseWhitespace(s)
     }
 
+    /// Trims the text and makes every run of white space one space.
     public static func collapseWhitespace(_ text: String) -> String {
-        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        // The usual text needs no change. These bytes start or make up every other kind of white space.
+        var last = UInt8(ascii: " ")
+        let isClean = text.utf8.allSatisfy { byte in
+            defer { last = byte }
+            return byte > 0x1F && ![0xC2, 0xE1, 0xE2].contains(byte) && !(byte == last && (byte == 0x20 || byte == 0x80))
+        }
+        if isClean, last != UInt8(ascii: " ") { return text }
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Splits one table row into its cells. Escaped pipes (`\|`) and pipes inside backticks stay in a cell.
-    /// Returns nil when the line is not a table row.
-    public static func tableCells(_ line: String) -> [String]? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("|") else { return nil }
-        var cells: [String] = []
-        var current = ""
-        var escaped = false
-        var inCode = false
-        for ch in trimmed.dropFirst() {
+    static func lines(_ text: String) -> [Substring] {
+        text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { Substring($0) }
+    }
+
+    /// The ranges between the pipes of a table row; empty when the line is not one.
+    /// Escaped pipes (`\|`) and pipes inside backticks stay in a cell.
+    static func cellRanges(_ line: some StringProtocol) -> [Range<String.Index>] {
+        guard let first = line.firstIndex(where: { !$0.isWhitespace }), line[first] == "|" else { return [] }
+        var ranges: [Range<String.Index>] = []
+        var cellStart = line.index(after: first)
+        var escaped = false, inCode = false
+        for i in line.utf8[cellStart...].indices {
+            let byte = line.utf8[i]
             if escaped {
-                current.append(ch == "|" ? "|" : "\\\(ch)")
                 escaped = false
-                continue
-            }
-            switch ch {
-            case "\\": escaped = true
-            case "`": inCode.toggle(); current.append(ch)
-            case "|" where !inCode:
-                cells.append(current.trimmingCharacters(in: .whitespaces))
-                current = ""
-            default: current.append(ch)
+            } else if byte == UInt8(ascii: "\\") {
+                escaped = true
+            } else if byte == UInt8(ascii: "`") {
+                inCode.toggle()
+            } else if byte == UInt8(ascii: "|"), !inCode {
+                ranges.append(cellStart..<i)
+                cellStart = line.utf8.index(after: i)
             }
         }
-        let rest = current.trimmingCharacters(in: .whitespaces)
-        if !rest.isEmpty { cells.append(rest) }
-        return cells
+        if !line[cellStart...].allSatisfy(\.isWhitespace) { ranges.append(cellStart..<line.endIndex) }
+        return ranges
+    }
+
+    /// The cells of one table row. Returns nil when the line is not a table row.
+    static func tableCells(_ line: some StringProtocol) -> [String]? {
+        let ranges = cellRanges(line)
+        guard !ranges.isEmpty else { return line.trimmed == "|" ? [] : nil }
+        return ranges.map { range in
+            let cell = line[range].trimmed
+            return cell.utf8.contains(UInt8(ascii: "\\")) ? cell.replacingOccurrences(of: "\\|", with: "|") : cell
+        }
     }
 
     /// True for the `|---|:---:|` line under a table header.
-    public static func isSeparatorRow(_ cells: [String]) -> Bool {
-        guard !cells.isEmpty else { return false }
-        return cells.allSatisfy { cell in
-            let c = cell.trimmingCharacters(in: .whitespaces)
-            return !c.isEmpty && c.allSatisfy { $0 == "-" || $0 == ":" } && c.contains("-")
+    static func isSeparatorRow(_ cells: [String]) -> Bool {
+        !cells.isEmpty && cells.allSatisfy { cell in
+            cell.contains("-") && cell.allSatisfy { $0 == "-" || $0 == ":" }
         }
     }
 
-    /// The lines of the first level-2 section whose heading starts with `prefix` (e.g. `## 拼字`).
-    /// The section ends at the next level-1 or level-2 heading.
-    public static func section(in text: String, headingPrefix prefix: String) -> [Substring]? {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard let start = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(prefix) }) else {
-            return nil
+    static func isRow(_ line: some StringProtocol) -> Bool { line.first { !$0.isWhitespace } == "|" }
+
+    /// True when the first cell of the row is this word (lower case).
+    static func isRow(_ line: String, for word: String) -> Bool {
+        VocabParser.cleanAnswer(tableCells(line)?.first ?? "").lowercased() == word
+    }
+
+    static func escape(_ s: String) -> String {
+        collapseWhitespace(s).replacingOccurrences(of: "|", with: "\\|")
+    }
+
+    /// Adds a row after the line `last`, with the same line ending.
+    static func insertRow(_ cells: [String], after last: Int, in lines: inout [String]) {
+        let ending = lines[last].hasSuffix("\r") ? "\r" : ""
+        lines.insert("| \(cells.map(escape).joined(separator: " | ")) |\(ending)", at: last + 1)
+    }
+
+    /// The lines under the first heading that starts with `prefix` (e.g. `## 拼字`), up to the next level-1
+    /// or level-2 heading.
+    static func section(_ prefix: String, in lines: [some StringProtocol]) -> Range<Int>? {
+        guard let heading = lines.firstIndex(where: { $0.trimmed.hasPrefix(prefix) }) else { return nil }
+        let end = lines[(heading + 1)...].firstIndex {
+            let t = $0.trimmed
+            return t.hasPrefix("## ") || t.hasPrefix("# ") || t == "##"
         }
-        var out: [Substring] = []
-        for line in lines[(start + 1)...] {
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.hasPrefix("## ") || t.hasPrefix("# ") || t == "##" { break }
-            out.append(line)
+        return heading + 1..<(end ?? lines.count)
+    }
+
+    /// The tables between two lines: each run of consecutive table rows, header included.
+    static func tables(in range: Range<Int>, of lines: [some StringProtocol]) -> [Range<Int>] {
+        var runs: [Range<Int>] = []
+        for i in range where isRow(lines[i]) {
+            if let last = runs.last, last.upperBound == i {
+                runs[runs.count - 1] = last.lowerBound..<i + 1
+            } else {
+                runs.append(i..<i + 1)
+            }
         }
-        return out
+        return runs
     }
 }

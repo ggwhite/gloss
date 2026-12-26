@@ -44,11 +44,11 @@ public struct LeitnerScheduler: Sendable {
         intervals[min(max(box, 1), maxBox) - 1]
     }
 
-    /// True when the card may be shown at `now`.
-    public func isDue(_ state: CardState?, now: Date) -> Bool {
+    /// True when the card may be shown at `now`. Pass `today` when asking for many cards: working the day
+    /// out takes much longer than the rest.
+    public func isDue(_ state: CardState?, now: Date, today: Day? = nil) -> Bool {
         guard let state else { return true }
-        if state.lastCorrectDay == Day(now, calendar: calendar) { return false }
-        return state.due <= now
+        return state.due <= now && state.lastCorrectDay != today ?? Day(now, calendar: calendar)
     }
 
     /// The new state after one answer.
@@ -74,11 +74,12 @@ public struct LeitnerScheduler: Sendable {
     /// Cards to study now: due reviews first (oldest due first, then higher count),
     /// then new cards ordered by count (higher first), at most `newLimit` of them.
     public func dueCards(_ entries: [VocabEntry], states: [String: CardState], now: Date, newLimit: Int) -> [VocabEntry] {
+        let today = Day(now, calendar: calendar)
         var reviews: [(VocabEntry, Date)] = []
         var fresh: [VocabEntry] = []
         for e in entries {
             if let st = states[e.word] {
-                if isDue(st, now: now) { reviews.append((e, st.due)) }
+                if isDue(st, now: now, today: today) { reviews.append((e, st.due)) }
             } else {
                 fresh.append(e)
             }

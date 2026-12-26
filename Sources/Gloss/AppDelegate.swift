@@ -11,9 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let tick: TimeInterval = 60
 
     let settings = AppSettings()
-    lazy var model = AppModel(settings: settings, store: StateStore(url: StateStore.defaultURL),
-                              wordStore: NewWordStore(url: NewWordStore.defaultURL),
-                              noteStore: WordNoteStore(url: WordNoteStore.defaultURL))
+    lazy var model = AppModel(settings: settings, store: .standard, wordStore: .standard, noteStore: .standard)
     let router = Router()
     let notifier = Notifier()
     lazy var fix = FixController(settings: settings)
@@ -25,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         ClaudeRunner.stopSpare()
+        AppModel.finishSaving()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -44,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async { ClaudeRunner.endOrphans() }
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        term.setEventHandler { ClaudeRunner.stopSpare(); exit(0) }
+        term.setEventHandler { ClaudeRunner.stopSpare(); AppModel.finishSaving(); exit(0) }
         term.resume()
         terminationSignal = term
 

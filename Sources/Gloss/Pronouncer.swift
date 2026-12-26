@@ -39,17 +39,34 @@ final class Pronouncer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         }
     }
 
+    /// Reads the installed voices again. Listing them takes about 65 ms, so it happens in the background.
     func reloadVoices() {
-        var map: [String: AVSpeechSynthesisVoice] = [:]
-        let infos: [VoiceInfo] = AVSpeechSynthesisVoice.speechVoices().map { v in
-            map[v.identifier] = v
-            let q: VoiceInfo.Quality = v.quality == .premium ? .premium : v.quality == .enhanced ? .enhanced : .standard
-            return VoiceInfo(id: v.identifier, name: v.name, language: v.language, quality: q,
-                             novelty: v.voiceTraits.contains(.isNoveltyVoice) || v.voiceTraits.contains(.isPersonalVoice))
+        Task.detached(priority: .userInitiated) {
+            let found = Self.installedVoices()
+            await MainActor.run { self.use(found) }
         }
-        systemVoices = map
-        let ranked = VoicePicker.ranked(infos)
-        if ranked != voices { voices = ranked }
+    }
+
+    /// Reads the voices at once, when they are needed before the background reading is done.
+    func loadVoicesNow() {
+        if systemVoices.isEmpty { use(Self.installedVoices()) }
+    }
+
+    private typealias Installed = (ranked: [VoiceInfo], byID: [String: AVSpeechSynthesisVoice])
+
+    private nonisolated static func installedVoices() -> Installed {
+        let all = AVSpeechSynthesisVoice.speechVoices()
+        let infos = all.map { v in
+            VoiceInfo(id: v.identifier, name: v.name, language: v.language,
+                      quality: v.quality == .premium ? .premium : v.quality == .enhanced ? .enhanced : .standard,
+                      novelty: !v.voiceTraits.isDisjoint(with: [.isNoveltyVoice, .isPersonalVoice]))
+        }
+        return (VoicePicker.ranked(infos), Dictionary(all.map { ($0.identifier, $0) }) { $1 })
+    }
+
+    private func use(_ found: Installed) {
+        systemVoices = found.byID
+        if found.ranked != voices { voices = found.ranked }
     }
 
     /// The voice Gloss speaks with now.
@@ -63,6 +80,7 @@ final class Pronouncer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         lastSpoken = t
         spokenCount += 1
         guard !muted else { return }
+        loadVoicesNow()
         synth.stopSpeaking(at: .immediate)
         let u = AVSpeechUtterance(string: t)
         u.voice = current.flatMap { systemVoices[$0.id] } ?? AVSpeechSynthesisVoice(language: "en-US")
@@ -71,12 +89,10 @@ final class Pronouncer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         synth.speak(u)
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let text = utterance.speechString
-        Task { @MainActor in if self.speaking == text { self.speaking = nil } }
-    }
+    nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { ended(utterance) }
+    nonisolated func speechSynthesizer(_: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { ended(utterance) }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    private nonisolated func ended(_ utterance: AVSpeechUtterance) {
         let text = utterance.speechString
         Task { @MainActor in if self.speaking == text { self.speaking = nil } }
     }

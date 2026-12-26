@@ -1,11 +1,10 @@
 import Foundation
 
-/// Everything read from the vault. The vault is never written.
+/// Everything read from the vault.
 public struct VaultSnapshot: Equatable, Sendable {
     public var decks: [Deck: [VocabEntry]] = [:]
     public var mistakes: [Mistake] = []
     public var problems: [String] = []
-    public var loadedAt: Date = .distantPast
     public init() {}
 
     /// The cards of the decks that are on. A word in several decks is quizzed once (spelling first),
@@ -33,62 +32,90 @@ public enum Vault {
         return URL(fileURLWithPath: expanded).resolvingSymlinksInPath()
     }
 
-    public static func load(path: String, now: Date = Date()) -> VaultSnapshot {
-        load(root: resolve(path), now: now)
+    static func isFolder(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
     }
 
-    public static func load(root: URL, now: Date = Date()) -> VaultSnapshot {
+    public static func load(path: String) -> VaultSnapshot {
+        VaultReader().read(path: path, force: true)!
+    }
+
+    /// When a file was last changed, and its size.
+    struct Stamp: Equatable, Sendable {
+        var seconds: Int, nanoseconds: Int, size: Int64
+    }
+
+    /// The files Gloss reads, with their stamps: this changes when any of them changes.
+    static func fingerprint(path: String) -> [String: Stamp] {
+        let root = resolve(path)
+        let folder = root.appendingPathComponent(mistakesFolder).resolvingSymlinksInPath().path
+        let notes = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".md") }
+        let files = [root.appendingPathComponent(vocabFile).path] + notes.map { "\(folder)/\($0)" }
+        return Dictionary(uniqueKeysWithValues: files.compactMap { file in
+            var s = stat()
+            guard stat(file, &s) == 0 else { return nil }
+            return (file, Stamp(seconds: s.st_mtimespec.tv_sec, nanoseconds: s.st_mtimespec.tv_nsec, size: s.st_size))
+        })
+    }
+}
+
+/// Reads the vault, and after that only the files that changed.
+public final class VaultReader {
+    /// What one file holds: 單字.md fills `decks`, a daily note fills `mistakes`.
+    private struct Note {
+        var decks: [Deck: [VocabEntry]] = [:]
+        var mistakes: [Mistake] = []
+    }
+
+    private var stamps: [String: Vault.Stamp]?
+    private var notes: [String: Note] = [:]
+
+    public init() {}
+
+    /// Everything in the vault, or nil when nothing changed since the last read (always the vault with `force`).
+    public func read(path: String, force: Bool = false) -> VaultSnapshot? {
+        let old = stamps ?? [:], new = Vault.fingerprint(path: path)
+        guard force || new != stamps else { return nil }
+        stamps = new
+        notes = notes.filter { new[$0.key] == old[$0.key] }
+
+        let changed = new.keys.filter { notes[$0] == nil }
+        var parsed = [Note?](repeating: nil, count: changed.count)
+        parsed.withUnsafeMutableBufferPointer { slots in
+            nonisolated(unsafe) let slots = slots
+            DispatchQueue.concurrentPerform(iterations: changed.count) { slots[$0] = Self.parse(changed[$0]) }
+        }
+        for (file, note) in zip(changed, parsed) { notes[file] = note }
+
         var snap = VaultSnapshot()
-        snap.loadedAt = now
-        let fm = FileManager.default
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
+        let root = Vault.resolve(path)
+        guard Vault.isFolder(root) else {
             snap.problems.append("Vault folder not found: \(root.path)")
             return snap
         }
-        if let text = readText(root.appendingPathComponent(vocabFile)) {
-            snap.decks = VocabParser.parse(text)
-            if snap.decks[.spelling, default: []].isEmpty {
-                snap.problems.append("No table found under “## 拼字” in \(vocabFile).")
+        if let vocab = notes[root.appendingPathComponent(Vault.vocabFile).path] {
+            snap.decks = vocab.decks
+            if vocab.decks[.spelling, default: []].isEmpty {
+                snap.problems.append("No table found under “## 拼字” in \(Vault.vocabFile).")
             }
         } else {
-            snap.problems.append("Could not read \(vocabFile).")
+            snap.problems.append("Could not read \(Vault.vocabFile).")
         }
-        let folder = root.appendingPathComponent(mistakesFolder).resolvingSymlinksInPath()
-        if let names = try? fm.contentsOfDirectory(atPath: folder.path) {
-            for name in names.sorted() {
-                guard let day = MistakeParser.day(fromFileName: name),
-                      let text = readText(folder.appendingPathComponent(name)) else { continue }
-                snap.mistakes += MistakeParser.parse(text, day: day)
-            }
-        }
+        snap.mistakes = notes.sorted { $0.key < $1.key }.flatMap(\.value.mistakes)
         return snap
     }
 
-    /// Reads a UTF-8 file. When iCloud has not downloaded it yet, asks for a download.
-    static func readText(_ url: URL) -> String? {
-        if let data = try? Data(contentsOf: url) { return String(decoding: data, as: UTF8.self) }
-        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
-        return nil
-    }
-
-    /// A cheap fingerprint of the files Gloss reads: it changes when any of them changes.
-    public static func fingerprint(path: String) -> String {
-        let root = resolve(path)
-        let fm = FileManager.default
-        var parts: [String] = []
-        func add(_ url: URL) {
-            guard let a = try? fm.attributesOfItem(atPath: url.path) else { return }
-            let m = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            let s = (a[.size] as? NSNumber)?.intValue ?? 0
-            parts.append("\(url.lastPathComponent):\(m):\(s)")
+    /// Reads and parses one UTF-8 file. When iCloud has not downloaded it yet, asks for a download.
+    private static func parse(_ file: String) -> Note? {
+        guard let data = FileManager.default.contents(atPath: file) else {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: URL(fileURLWithPath: file))
+            return nil
         }
-        add(root.appendingPathComponent(vocabFile))
-        let folder = root.appendingPathComponent(mistakesFolder).resolvingSymlinksInPath()
-        for name in ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() where name.hasSuffix(".md") {
-            add(folder.appendingPathComponent(name))
-        }
-        return parts.joined(separator: "|")
+        let text = String(decoding: data, as: UTF8.self)
+        let name = (file as NSString).lastPathComponent
+        if name == Vault.vocabFile { return Note(decks: VocabParser.parse(text)) }
+        guard let day = MistakeParser.day(fromFileName: name) else { return Note() }
+        return Note(mistakes: MistakeParser.parse(text, day: day))
     }
 }
 

@@ -37,22 +37,17 @@ public enum Overview {
 
     /// Days in a row with at least one answer. The current streak may end today or yesterday.
     public static func streak(_ state: GlossState, today: Day, calendar: Calendar) -> (current: Int, best: Int) {
-        let active = Set(state.daily.filter { $0.value.answered > 0 }.keys)
-        var current = 0
-        var day = active.contains(today.iso) ? today : today.adding(days: -1, calendar: calendar)
-        while active.contains(day.iso) {
-            current += 1
-            day = day.adding(days: -1, calendar: calendar)
-        }
-        var best = 0, run = 0
-        var previous: Day?
-        for iso in active.sorted() {
-            guard let d = Day(iso: iso) else { continue }
-            if let p = previous, p.adding(days: 1, calendar: calendar) == d { run += 1 } else { run = 1 }
+        let yesterday = today.adding(days: -1, calendar: calendar)
+        var current = 0, best = 0, run = 0
+        var expected: Date?
+        for day in state.daily.filter({ $0.value.answered > 0 }).keys.compactMap(Day.init(iso:)).sorted() {
+            let date = day.date(calendar: calendar)
+            run = date == expected ? run + 1 : 1
             best = max(best, run)
-            previous = d
+            if day == yesterday || day == today { current = run }
+            expected = calendar.date(byAdding: .day, value: 1, to: date)
         }
-        return (current, max(best, current))
+        return (current, best)
     }
 
     /// Cards per box: index 0 is new (never answered), 1...5 are the Leitner boxes.

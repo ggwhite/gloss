@@ -26,6 +26,7 @@ enum Recorder {
 
     static func run(folder: String, scene name: String) {
         Pronouncer.shared.muted = true
+        Pronouncer.shared.loadVoicesNow()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.appearance = Theme.darkAppearance

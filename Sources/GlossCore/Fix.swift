@@ -27,13 +27,10 @@ public struct FixResult: Codable, Equatable, Sendable {
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            from = (try? c.decode(String.self, forKey: .from)) ?? ""
-            to = (try? c.decode(String.self, forKey: .to)) ?? ""
-            why_zh = (try? c.decode(String.self, forKey: .why_zh)) ?? ""
-            category = (try? c.decode(String.self, forKey: .category)) ?? ""
-            meaning = (try? c.decode(String.self, forKey: .meaning)) ?? ""
-            hint = (try? c.decode(String.self, forKey: .hint)) ?? ""
-            proper_noun = (try? c.decode(Bool.self, forKey: .proper_noun)) ?? false
+            func text(_ key: CodingKeys) -> String { (try? c.decode(String.self, forKey: key)) ?? "" }
+            self.init(from: text(.from), to: text(.to), why_zh: text(.why_zh), category: text(.category),
+                      meaning: text(.meaning), hint: text(.hint),
+                      proper_noun: (try? c.decode(Bool.self, forKey: .proper_noun)) ?? false)
         }
     }
 
@@ -67,6 +64,20 @@ public enum FixParseError: Error, Equatable, LocalizedError {
     }
 }
 
+/// Finds the JSON object in Claude's reply (it may be wrapped in fences or text) and decodes it.
+enum ClaudeReply {
+    static func decode<T: Decodable>(_ output: String) throws -> T {
+        guard let start = output.firstIndex(of: "{"), let end = output.lastIndex(of: "}"), start < end else {
+            throw FixParseError.noJSON
+        }
+        do {
+            return try JSONDecoder().decode(T.self, from: Data(output[start...end].utf8))
+        } catch {
+            throw FixParseError.invalid(String(describing: error))
+        }
+    }
+}
+
 public enum FixPrompt {
     public static let timeout: TimeInterval = 30
 
@@ -93,16 +104,5 @@ public enum FixPrompt {
         """
     }
 
-    /// Finds the JSON object in Claude's reply (it may be wrapped in fences or text) and decodes it.
-    public static func parse(_ output: String) throws -> FixResult {
-        guard let start = output.firstIndex(of: "{"), let end = output.lastIndex(of: "}"), start < end else {
-            throw FixParseError.noJSON
-        }
-        let json = String(output[start...end])
-        do {
-            return try JSONDecoder().decode(FixResult.self, from: Data(json.utf8))
-        } catch {
-            throw FixParseError.invalid(String(describing: error))
-        }
-    }
+    public static func parse(_ output: String) throws -> FixResult { try ClaudeReply.decode(output) }
 }

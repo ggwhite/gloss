@@ -28,14 +28,14 @@ public struct VocabEntry: Equatable, Hashable, Codable, Identifiable, Sendable {
     /// The correct spelling, Markdown removed. This is the answer and the state key.
     public var word: String
     /// What was typed by mistake (may contain `?`).
-    public var typed: String
+    public var typed = ""
     /// Chinese meaning.
-    public var meaning: String
+    public var meaning = ""
     /// Memory hint.
-    public var hint: String
+    public var hint = ""
     /// How many times this mistake happened.
-    public var count: Int
-    public var deck: Deck
+    public var count = 1
+    public var deck = Deck.spelling
 
     public var id: String { word }
 
@@ -46,37 +46,25 @@ public struct VocabEntry: Equatable, Hashable, Codable, Identifiable, Sendable {
         let w = " \(word.lowercased()) "
         return !["/", "／", " vs ", " vs. ", "…", "..."].contains { w.contains($0) }
     }
-
-    public init(word: String, typed: String = "", meaning: String = "", hint: String = "", count: Int = 1, deck: Deck = .spelling) {
-        self.word = word
-        self.typed = typed
-        self.meaning = meaning
-        self.hint = hint
-        self.count = count
-        self.deck = deck
-    }
 }
 
 public enum VocabParser {
-    /// Parses every deck in `單字.md`.
+    /// Parses every deck in `單字.md`. A missing section gives an empty list.
     public static func parse(_ text: String) -> [Deck: [VocabEntry]] {
-        var out: [Deck: [VocabEntry]] = [:]
-        for deck in Deck.allCases {
-            out[deck] = parse(text, deck: deck)
-        }
-        return out
+        let lines = Markdown.lines(text)
+        return Dictionary(uniqueKeysWithValues: Deck.allCases.map { ($0, parse(lines, deck: $0)) })
     }
 
-    /// Parses the table under the heading for `deck`. Missing section gives an empty list.
-    public static func parse(_ text: String, deck: Deck) -> [VocabEntry] {
-        guard let lines = Markdown.section(in: text, headingPrefix: deck.headingPrefix) else { return [] }
+    static func parse(_ text: String, deck: Deck) -> [VocabEntry] { parse(text)[deck]! }
+
+    private static func parse(_ lines: [Substring], deck: Deck) -> [VocabEntry] {
         var entries: [VocabEntry] = []
         var seen: [String: Int] = [:]
         var sawHeader = false
-        for line in lines {
-            guard let cells = Markdown.tableCells(String(line)) else {
+        for line in lines[Markdown.section(deck.headingPrefix, in: lines) ?? 0..<0] {
+            guard let cells = Markdown.tableCells(line) else {
                 // A blank line or text ends one table; a later table in the section starts with a header again.
-                if !line.trimmingCharacters(in: .whitespaces).isEmpty { sawHeader = false }
+                if !line.allSatisfy(\.isWhitespace) { sawHeader = false }
                 continue
             }
             if Markdown.isSeparatorRow(cells) { continue }
@@ -93,38 +81,28 @@ public enum VocabParser {
         return entries
     }
 
-    static func entry(from cells: [String], deck: Deck) -> VocabEntry? {
-        func cell(_ i: Int) -> String { i < cells.count ? cells[i] : "" }
-        let word = cleanAnswer(cell(0))
+    private static func entry(from cells: [String], deck: Deck) -> VocabEntry? {
+        func cell(_ i: Int) -> String { i < cells.count ? Markdown.strip(cells[i]) : "" }
+        let word = cleanAnswer(cells.first ?? "")
         guard !word.isEmpty else { return nil }
-        if deck == .asked {
-            // | 字 | 中文 | 例句 |: the example sentence is the hint shown after a mistake.
-            return VocabEntry(word: word, meaning: Markdown.strip(cell(1)), hint: Markdown.strip(cell(2)), count: 1, deck: deck)
-        }
-        return VocabEntry(
-            word: word,
-            typed: Markdown.strip(cell(1)),
-            meaning: Markdown.strip(cell(2)),
-            hint: Markdown.strip(cell(3)),
-            count: parseCount(cell(4)),
-            deck: deck
-        )
+        // | 字 | 中文 | 例句 |: the example sentence is the hint shown after a mistake.
+        if deck == .asked { return VocabEntry(word: word, meaning: cell(1), hint: cell(2), deck: deck) }
+        return VocabEntry(word: word, typed: cell(1), meaning: cell(2), hint: cell(3), count: parseCount(cell(4)), deck: deck)
     }
 
     /// The answer cell: Markdown removed, question marks dropped, and every `(…)` part dropped:
     /// `material(s)` is `material`, `aim (for)` is `aim`. Parentheses hold an optional ending or context,
     /// never letters to type.
     public static func cleanAnswer(_ raw: String) -> String {
-        let stripped = Markdown.strip(raw).replacingOccurrences(of: "?", with: "")
-            .replacingOccurrences(of: "？", with: "")
-            .replacingOccurrences(of: #"[(（][^()（）]*[)）]"#, with: " ", options: .regularExpression)
-        return Markdown.collapseWhitespace(stripped)
+        let text = Markdown.strip(raw)
+        guard text.contains(where: { "?？(（".contains($0) }) else { return text }
+        return Markdown.collapseWhitespace(text.filter { !"?？".contains($0) }
+            .replacingOccurrences(of: #"[(（][^()（）]*[)）]"#, with: " ", options: .regularExpression))
     }
 
     /// The first run of digits in the cell, or 1 when there is none.
-    public static func parseCount(_ raw: String) -> Int {
-        let digits = Markdown.strip(raw).drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })
-        guard let n = Int(digits), n > 0 else { return 1 }
-        return n
+    static func parseCount(_ raw: String) -> Int {
+        let digits = Markdown.strip(raw).drop { !$0.isNumber }.prefix(while: \.isNumber)
+        return max(Int(digits) ?? 1, 1)
     }
 }

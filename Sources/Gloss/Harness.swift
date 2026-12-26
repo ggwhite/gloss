@@ -727,9 +727,9 @@ enum Harness {
             let settings = AppSettings()
             ClaudeRunner.model = settings.claudeModel
             ClaudeRunner.keepWarm = false
-            let m = AppModel(settings: settings, store: StateStore(url: StateStore.defaultURL),
-                             wordStore: NewWordStore(url: NewWordStore.defaultURL),
-                             noteStore: WordNoteStore(url: WordNoteStore.defaultURL))
+            let m = AppModel(settings: settings, store: .standard,
+                             wordStore: .standard,
+                             noteStore: .standard)
             Task { @MainActor in
                 let before = m.allWords.filter { !$0.example.isEmpty }.count
                 let t = Date()
@@ -806,6 +806,7 @@ enum Harness {
 
     private static func runApp(_ work: @escaping () -> Void) {
         Pronouncer.shared.muted = true
+        Pronouncer.shared.loadVoicesNow()
         let app = NSApplication.shared
         app.appearance = Theme.darkAppearance
         app.setActivationPolicy(.accessory)

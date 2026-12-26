@@ -8,14 +8,6 @@ public struct Mistake: Equatable, Hashable, Sendable {
     public var fix: String
     public var explanation: String
     public var categories: [String]
-
-    public init(day: Day?, original: String, fix: String, explanation: String, categories: [String]) {
-        self.day = day
-        self.original = original
-        self.fix = fix
-        self.explanation = explanation
-        self.categories = categories
-    }
 }
 
 public enum MistakeCategory {
@@ -25,65 +17,48 @@ public enum MistakeCategory {
 public enum MistakeParser {
     /// Parses every mistake line in a file. Lines that do not match are skipped.
     public static func parse(_ text: String, day: Day?) -> [Mistake] {
-        text.split(separator: "\n").compactMap { parseLine(String($0), day: day) }
+        Markdown.lines(text).compactMap { parseLine($0, day: day) }
     }
 
     /// The day from a file name such as `2026-01-31.md`.
-    public static func day(fromFileName name: String) -> Day? {
-        guard name.hasSuffix(".md") else { return nil }
-        return Day(iso: String(name.dropLast(3)))
+    static func day(fromFileName name: String) -> Day? {
+        name.hasSuffix(".md") ? Day(iso: String(name.dropLast(3))) : nil
     }
 
-    public static func parseLine(_ line: String, day: Day?) -> Mistake? {
-        var s = Substring(line.trimmingCharacters(in: .whitespaces))
-        guard s.hasPrefix("- ") || s.hasPrefix("* ") else { return nil }
-        s = s.dropFirst(2)
-        guard let arrow = s.range(of: "→") ?? s.range(of: "->") else { return nil }
-        let left = s[..<arrow.lowerBound]
-        let right = s[arrow.upperBound...]
+    static func parseLine(_ line: some StringProtocol, day: Day?) -> Mistake? {
+        let line = line.trimmed
+        guard line.hasPrefix("- ") || line.hasPrefix("* "),
+              let (left, right) = cut(line.dropFirst(2), at: ["→", "->"]) else { return nil }
+        // The fix ends at the dash; the explanation and its tags follow.
+        let (fixPart, explanation) = cut(right, at: [" — ", " – ", " -- ", "—"]) ?? (right, "")
+        guard let original = quoted(left), let fix = quoted(fixPart) else { return nil }
+        let words = explanation.utf8.split(separator: UInt8(ascii: " ")).map { Substring($0) }
+        let isTag = { (word: Substring) in word.utf8.first == UInt8(ascii: "#") && word.utf8.count > 1 }
+        return Mistake(day: day, original: original, fix: fix,
+                       explanation: words.filter { !isTag($0) }.joined(separator: " ").trimmed,
+                       categories: words.filter(isTag).map { String($0.dropFirst()) })
+    }
 
-        guard let original = firstCode(in: left) ?? nonEmpty(Markdown.strip(String(left))) else { return nil }
-
-        // Split the fix from the explanation at the dash.
-        var fixPart = right
-        var explanation = Substring("")
-        for dash in [" — ", " – ", " -- ", "—"] {
-            if let r = right.range(of: dash) {
-                fixPart = right[..<r.lowerBound]
-                explanation = right[r.upperBound...]
-                break
+    /// The text before and after the first of `separators` that is found.
+    private static func cut(_ s: Substring, at separators: [String]) -> (Substring, Substring)? {
+        for separator in separators {
+            // `utf8.firstRange(of:)` does the same, but 50 times slower.
+            var from = s.startIndex
+            while let i = s.utf8[from...].firstIndex(of: separator.utf8.first!) {
+                if s.utf8[i...].starts(with: separator.utf8) {
+                    return (s[..<i], s[s.utf8.index(i, offsetBy: separator.utf8.count)...])
+                }
+                from = s.utf8.index(after: i)
             }
         }
-        guard let fix = firstCode(in: fixPart) ?? nonEmpty(Markdown.strip(String(fixPart))) else { return nil }
-
-        let (text, tags) = splitTags(String(explanation))
-        return Mistake(day: day, original: original, fix: fix, explanation: text, categories: tags)
+        return nil
     }
 
-    /// The text inside the first pair of backticks.
-    static func firstCode(in s: Substring) -> String? {
-        guard let open = s.firstIndex(of: "`") else { return nil }
-        let after = s[s.index(after: open)...]
-        guard let close = after.firstIndex(of: "`") else { return nil }
-        return nonEmpty(String(after[..<close]))
-    }
-
-    static func nonEmpty(_ s: String) -> String? {
-        let t = s.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? nil : t
-    }
-
-    /// Removes `#tag` words and returns them separately.
-    static func splitTags(_ s: String) -> (String, [String]) {
-        var words: [String] = []
-        var tags: [String] = []
-        for word in s.split(separator: " ") {
-            if word.hasPrefix("#"), word.count > 1 {
-                tags.append(String(word.dropFirst()))
-            } else {
-                words.append(String(word))
-            }
-        }
-        return (words.joined(separator: " ").trimmingCharacters(in: .whitespaces), tags)
+    /// The text inside the first pair of backticks, or all of it without Markdown; nil when that is empty.
+    private static func quoted(_ s: Substring) -> String? {
+        let parts = s.utf8.split(separator: UInt8(ascii: "`"), maxSplits: 2, omittingEmptySubsequences: false)
+        let code = parts.count == 3 ? Substring(parts[1]).trimmed : ""
+        let text = code.isEmpty ? Markdown.strip(String(s)) : code
+        return text.isEmpty ? nil : text
     }
 }

@@ -4,10 +4,6 @@ public struct CategoryCount: Equatable, Hashable, Sendable, Identifiable {
     public var category: String
     public var count: Int
     public var id: String { category }
-    public init(category: String, count: Int) {
-        self.category = category
-        self.count = count
-    }
 }
 
 public struct DayAccuracy: Equatable, Sendable, Identifiable {

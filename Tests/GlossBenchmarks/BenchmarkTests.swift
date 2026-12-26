@@ -86,7 +86,7 @@ final class BenchmarkTests: XCTestCase {
         let store = StateStore(url: Self.folder.appendingPathComponent("state.json"))
         var state = GlossState()
         let today = Day(Self.day, calendar: .current)
-        let words = Vault.load(root: Self.folder.appendingPathComponent("vault")).entries(for: Set(Deck.allCases))
+        let words = Vault.load(path: Self.folder.appendingPathComponent("vault").path).entries(for: Set(Deck.allCases))
         for (i, e) in words.enumerated() where i % 3 != 0 {
             state.cards[e.word] = CardState(box: i % 5 + 1, due: Self.day.addingTimeInterval(Double(i % 9 - 4) * 86_400),
                                             reviews: 4, correct: 3, lastReviewed: Self.day.addingTimeInterval(-90_000))

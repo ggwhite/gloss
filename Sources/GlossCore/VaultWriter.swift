@@ -64,188 +64,152 @@ public enum FixLog {
     static func clean(_ s: String) -> String { Markdown.collapseWhitespace(s) }
 }
 
+/// Why a note was not changed.
+struct NoteFailure: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
 /// Edits the vocabulary tables of 單字.md line by line. Only the lines it targets change.
-public enum VocabEditor {
-    public struct Change: Equatable, Sendable {
+enum VocabEditor {
+    struct Change {
         /// The correct spelling (正確拼法 / 該用).
-        public var word: String
+        var word: String
         /// What was typed (你打的 / 你用的).
-        public var typed: String
-        public var meaning: String
-        public var hint: String
-        public var deck: Deck
+        var typed: String
+        var meaning: String
+        var hint: String
+        var deck: Deck
+    }
 
-        public init(word: String, typed: String, meaning: String, hint: String, deck: Deck) {
-            self.word = word
-            self.typed = typed
-            self.meaning = meaning
-            self.hint = hint
-            self.deck = deck
+    /// Applies every change, or none: after a failure the text must not be written.
+    static func apply(_ changes: [Change], to text: String) -> Result<String, Error> {
+        Result {
+            var lines = text.components(separatedBy: "\n")
+            for change in changes { try apply(change, to: &lines) }
+            return lines.joined(separator: "\n")
         }
     }
 
-    public struct Failure: Error, Equatable, Sendable {
-        public var message: String
-    }
-
-    /// Applies every change, or none: any problem returns a failure and the text must not be written.
-    public static func apply(_ changes: [Change], to text: String) -> Result<String, Failure> {
-        var lines = text.components(separatedBy: "\n")
-        for change in changes {
-            if let failure = apply(change, to: &lines) { return .failure(failure) }
-        }
-        return .success(lines.joined(separator: "\n"))
-    }
-
-    private struct Table { var header: Int; var rows: [Int] }
-
-    private static func apply(_ change: Change, to lines: inout [String]) -> Failure? {
+    private static func apply(_ change: Change, to lines: inout [String]) throws {
         let prefix = change.deck.headingPrefix
-        let headings = lines.indices.filter { lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix(prefix) }
-        guard let start = headings.first else { return Failure(message: "no “\(prefix)” heading in \(Vault.vocabFile)") }
-        guard headings.count == 1 else { return Failure(message: "more than one “\(prefix)” heading in \(Vault.vocabFile)") }
-        var end = start + 1
-        while end < lines.count {
-            let t = lines[end].trimmingCharacters(in: .whitespaces)
-            if t.hasPrefix("## ") || t.hasPrefix("# ") || t == "##" { break }
-            end += 1
+        guard let section = Markdown.section(prefix, in: lines) else {
+            throw NoteFailure(message: "no “\(prefix)” heading in \(Vault.vocabFile)")
         }
-
-        // Runs of consecutive table rows; each must be header + separator + rows.
-        var tables: [Table] = []
-        var i = start + 1
-        while i < end {
-            guard Markdown.tableCells(body(lines[i])) != nil else { i += 1; continue }
-            var run: [Int] = []
-            while i < end, Markdown.tableCells(body(lines[i])) != nil { run.append(i); i += 1 }
-            guard run.count >= 2, let sep = Markdown.tableCells(body(lines[run[1]])), Markdown.isSeparatorRow(sep),
-                  Markdown.tableCells(body(lines[run[0]]))?.count == 5 else {
-                return Failure(message: "the table under “\(prefix)” does not have the 5 expected columns")
+        guard lines.filter({ $0.trimmed.hasPrefix(prefix) }).count == 1 else {
+            throw NoteFailure(message: "more than one “\(prefix)” heading in \(Vault.vocabFile)")
+        }
+        let tables = Markdown.tables(in: section, of: lines)
+        for table in tables {
+            guard table.count >= 2, Markdown.tableCells(lines[table.lowerBound])?.count == 5,
+                  Markdown.isSeparatorRow(Markdown.tableCells(lines[table.lowerBound + 1]) ?? []) else {
+                throw NoteFailure(message: "the table under “\(prefix)” does not have the 5 expected columns")
             }
-            tables.append(Table(header: run[0], rows: Array(run.dropFirst(2))))
         }
-        guard !tables.isEmpty else { return Failure(message: "no table under “\(prefix)” in \(Vault.vocabFile)") }
+        guard !tables.isEmpty else { throw NoteFailure(message: "no table under “\(prefix)” in \(Vault.vocabFile)") }
 
         let key = VocabParser.cleanAnswer(change.word).lowercased()
-        guard !key.isEmpty else { return Failure(message: "empty word") }
-        let matches = tables.flatMap(\.rows).filter { row in
-            guard let cells = Markdown.tableCells(body(lines[row])), let first = cells.first else { return false }
-            return VocabParser.cleanAnswer(first).lowercased() == key
-        }
+        guard !key.isEmpty else { throw NoteFailure(message: "empty word") }
+        let matches = tables.flatMap { $0.dropFirst(2) }.filter { Markdown.isRow(lines[$0], for: key) }
         if matches.count > 1 {
-            return Failure(message: "“\(change.word)” is in more than one row under “\(prefix)”")
+            throw NoteFailure(message: "“\(change.word)” is in more than one row under “\(prefix)”")
         }
         if let row = matches.first {
-            guard let edited = edit(lines[row], typed: change.typed, word: change.word) else {
-                return Failure(message: "could not read the row for “\(change.word)” under “\(prefix)”")
+            guard Markdown.cellRanges(lines[row]).count >= 5 else {
+                throw NoteFailure(message: "could not read the row for “\(change.word)” under “\(prefix)”")
             }
-            lines[row] = edited
-            return nil
-        }
-        guard tables.count == 1, let table = tables.first else {
-            return Failure(message: "more than one table under “\(prefix)”, not sure where to add “\(change.word)”")
-        }
-        let last = table.rows.last ?? table.header + 1
-        let cr = lines[last].hasSuffix("\r") ? "\r" : ""
-        let row = "| \(escape(change.word)) | \(escape(change.typed)) | \(escape(change.meaning)) | \(escape(change.hint)) | 1 |"
-        lines.insert(row + cr, at: last + 1)
-        return nil
-    }
-
-    /// The line without a trailing `\r` (CRLF files).
-    private static func body(_ line: String) -> String {
-        line.hasSuffix("\r") ? String(line.dropLast()) : line
-    }
-
-    /// Adds 1 to 次數 and adds `typed` to 你打的 when it is not listed yet. Nil when the row has fewer than 5 cells.
-    static func edit(_ line: String, typed: String, word: String) -> String? {
-        var s = line
-        guard cellRanges(s).count >= 5 else { return nil }
-
-        // 次數: bump the first number, or write one.
-        let countRange = content(of: cellRanges(s)[4], in: s)
-        let countText = s[countRange]
-        if let d = countText.firstIndex(where: \.isNumber) {
-            let digits = countText[d...].prefix(while: \.isNumber)
-            let n = max(Int(digits) ?? 1, 1)
-            s.replaceSubrange(digits.startIndex..<digits.endIndex, with: String(n + 1))
+            countMistake(in: &lines[row], typed: change.typed, word: change.word)
+        } else if tables.count == 1 {
+            Markdown.insertRow([change.word, change.typed, change.meaning, change.hint, "1"], after: tables[0].upperBound - 1, in: &lines)
         } else {
-            replace(cellRanges(s)[4], in: &s, with: String(VocabParser.parseCount(String(countText)) + 1))
+            throw NoteFailure(message: "more than one table under “\(prefix)”, not sure where to add “\(change.word)”")
         }
-
-        // 你打的: append the new wrong spelling.
-        let t = Markdown.collapseWhitespace(typed)
-        if !t.isEmpty, t.lowercased() != Markdown.collapseWhitespace(word).lowercased() {
-            let typedRange = content(of: cellRanges(s)[1], in: s)
-            let listed = Markdown.strip(String(s[typedRange]))
-                .split(whereSeparator: { ",，、/".contains($0) })
-                .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-            if !listed.contains(t.lowercased()) {
-                let old = String(s[typedRange])
-                replace(cellRanges(s)[1], in: &s, with: old.isEmpty ? escape(t) : old + ", " + escape(t))
-            }
-        }
-        return s
     }
 
-    /// Replaces the text of a cell, keeping the spaces around it (an empty cell gets one space each side).
-    private static func replace(_ cell: Range<String.Index>, in s: inout String, with text: String) {
-        let c = content(of: cell, in: s)
-        if c.isEmpty {
-            s.replaceSubrange(cell, with: " \(text) ")
+    /// Adds 1 to 次數 and adds `typed` to 你打的 when it is not listed yet.
+    private static func countMistake(in row: inout String, typed: String, word: String) {
+        editCell(4, in: &row) { old in
+            let digits = old.drop { !$0.isNumber }.prefix(while: \.isNumber)
+            guard !digits.isEmpty else { return "2" } // an empty count is 1
+            return old.replacingCharacters(in: digits.startIndex..<digits.endIndex, with: String(max(Int(digits) ?? 1, 1) + 1))
+        }
+        let typed = Markdown.collapseWhitespace(typed)
+        guard !typed.isEmpty, typed.lowercased() != Markdown.collapseWhitespace(word).lowercased() else { return }
+        editCell(1, in: &row) { old in
+            let listed = Markdown.strip(old).split { ",，、/".contains($0) }.map { $0.trimmed.lowercased() }
+            if listed.contains(typed.lowercased()) { return old }
+            return (old.isEmpty ? "" : old + ", ") + Markdown.escape(typed)
+        }
+    }
+
+    /// Changes the text of a cell, keeping the spaces around it (an empty cell gets one space each side).
+    private static func editCell(_ index: Int, in row: inout String, _ edit: (String) -> String) {
+        let cell = Markdown.cellRanges(row)[index]
+        let old = row[cell].trimmed
+        if let text = row.range(of: old, options: .literal, range: cell) {
+            row.replaceSubrange(text, with: edit(old))
         } else {
-            s.replaceSubrange(c, with: text)
+            row.replaceSubrange(cell, with: " \(edit(old)) ")
         }
-    }
-
-    /// The cell without its surrounding spaces.
-    private static func content(of cell: Range<String.Index>, in s: String) -> Range<String.Index> {
-        var lo = cell.lowerBound, hi = cell.upperBound
-        while lo < hi, s[lo].isWhitespace { lo = s.index(after: lo) }
-        while hi > lo, s[s.index(before: hi)].isWhitespace { hi = s.index(before: hi) }
-        return lo..<hi
-    }
-
-    /// The ranges between cell pipes, with the same rules as `Markdown.tableCells`
-    /// (escaped pipes and pipes inside backticks stay in a cell).
-    static func cellRanges(_ line: String) -> [Range<String.Index>] {
-        guard let first = line.firstIndex(where: { !$0.isWhitespace }), line[first] == "|" else { return [] }
-        var ranges: [Range<String.Index>] = []
-        var cellStart = line.index(after: first)
-        var escaped = false, inCode = false
-        var i = cellStart
-        while i < line.endIndex {
-            let ch = line[i]
-            if escaped {
-                escaped = false
-            } else if ch == "\\" {
-                escaped = true
-            } else if ch == "`" {
-                inCode.toggle()
-            } else if ch == "|", !inCode {
-                ranges.append(cellStart..<i)
-                cellStart = line.index(after: i)
-            }
-            i = line.index(after: i)
-        }
-        if !line[cellStart...].allSatisfy(\.isWhitespace) { ranges.append(cellStart..<line.endIndex) }
-        return ranges
-    }
-
-    static func escape(_ s: String) -> String {
-        Markdown.collapseWhitespace(s).replacingOccurrences(of: "|", with: "\\|")
     }
 }
 
-/// Writes Fix My English mistakes into the vault (only when the setting is on).
+/// Adds a row to the `## 問過的字` table of 單字.md (| 字 | 中文 | 例句 |). Anything unexpected about the
+/// table (missing, other columns) refuses the change, so the note is never written in a wrong shape.
+public enum AskedTable {
+    public enum Failure: LocalizedError, Equatable {
+        case noSection
+        case unexpectedColumns([String])
+        case alreadyThere
+
+        public var errorDescription: String? {
+            switch self {
+            case .noSection: "\(Vault.vocabFile) has no “## 問過的字” table"
+            case .unexpectedColumns(let columns): "The “## 問過的字” table has other columns (\(columns.joined(separator: " | ")))"
+            case .alreadyThere: "The word is already in ## 問過的字"
+            }
+        }
+    }
+
+    static let columns = ["字", "中文", "例句"]
+
+    static func add(word: String, meaning: String, example: String, to text: String) -> Result<String, Failure> {
+        var lines = text.components(separatedBy: "\n")
+        guard let section = Markdown.section(Deck.asked.headingPrefix, in: lines),
+              let table = Markdown.tables(in: section, of: lines).first, table.count >= 2,
+              !lines[section.lowerBound..<table.lowerBound].contains(where: { $0.trimmed.hasPrefix("#") }) else {
+            return .failure(.noSection)
+        }
+        let header = Markdown.tableCells(lines[table.lowerBound]) ?? []
+        guard header == columns else { return .failure(.unexpectedColumns(header)) }
+        let key = word.trimmed.lowercased()
+        guard !lines[table].dropFirst(2).contains(where: { Markdown.isRow($0, for: key) }) else { return .failure(.alreadyThere) }
+        Markdown.insertRow([word, meaning, example], after: table.upperBound - 1, in: &lines)
+        return .success(lines.joined(separator: "\n"))
+    }
+}
+
+/// Writes Fix My English mistakes and new words into the vault (only when the setting is on).
 /// 錯誤紀錄 is append-only; 單字.md is changed line by line and replaced atomically.
 public enum VaultWriter {
+    /// Adds a new word to 單字.md.
+    public static func add(_ new: NewWord, root: URL) throws {
+        let url = root.appendingPathComponent(Vault.vocabFile)
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw NoteFailure(message: "Couldn't read \(Vault.vocabFile)")
+        }
+        let updated = try AskedTable.add(word: new.word, meaning: new.meaning, example: new.example, to: text).get()
+        do {
+            try updated.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            throw NoteFailure(message: "Couldn't write \(Vault.vocabFile) (\(error.localizedDescription))")
+        }
+    }
+
     @discardableResult
     public static func save(_ result: FixResult, root: URL, day: Day) -> VaultSaveReport {
         var report = VaultSaveReport()
-        let fm = FileManager.default
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
+        guard Vault.isFolder(root) else {
             report.warnings.append("vault folder not found: \(root.path)")
             return report
         }
@@ -253,19 +217,18 @@ public enum VaultWriter {
         let logURL = folder.appendingPathComponent("\(day.iso).md")
 
         let existing = (try? Data(contentsOf: logURL)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        var present = Set(existing.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-        var fresh: [(FixResult.Item, String)] = []
+        var present = Set(existing.components(separatedBy: "\n").map(\.trimmed))
+        var fresh: [(item: FixResult.Item, line: String)] = []
         for item in result.mistakes {
             guard let line = FixLog.line(for: item) else { report.skipped += 1; continue }
-            if present.contains(line) { report.duplicates += 1; continue }
-            present.insert(line)
+            guard present.insert(line).inserted else { report.duplicates += 1; continue }
             fresh.append((item, line))
         }
         guard !fresh.isEmpty else { return report }
 
         do {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            try append(fresh.map(\.1), to: logURL)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try append(fresh.map(\.line), to: logURL)
             report.saved = fresh.count
         } catch {
             report.warnings.append("could not write \(Vault.mistakesFolder)/\(logURL.lastPathComponent): \(error.localizedDescription)")
@@ -273,42 +236,26 @@ public enum VaultWriter {
         }
 
         // Only mistakes written just now touch 單字.md, so the same result never counts twice.
-        let changes: [VocabEditor.Change] = fresh.compactMap { item, _ in
-            guard !item.proper_noun else { return nil }
-            let deck: Deck
-            switch FixLog.category(of: item) {
-            case "拼字": deck = .spelling
-            case "用字": deck = .usage
-            default: return nil
-            }
+        let changes = fresh.map(\.item).filter { !$0.proper_noun }.compactMap { item -> VocabEditor.Change? in
+            guard let deck: Deck = ["拼字": .spelling, "用字": .usage][FixLog.category(of: item)] else { return nil }
             return VocabEditor.Change(word: FixLog.clean(item.to), typed: FixLog.clean(item.from),
                                       meaning: item.meaning, hint: item.hint, deck: deck)
         }
-        guard !changes.isEmpty else { return report }
-
-        let vocabURL = root.appendingPathComponent(Vault.vocabFile).resolvingSymlinksInPath()
-        // Re-read right before writing.
-        guard let data = try? Data(contentsOf: vocabURL) else {
-            report.warnings.append("\(Vault.vocabFile) not changed: could not read it")
-            return report
-        }
-        let text = String(decoding: data, as: UTF8.self)
-        guard Data(text.utf8) == data else {
-            report.warnings.append("\(Vault.vocabFile) not changed: it is not valid UTF-8")
-            return report
-        }
-        switch VocabEditor.apply(changes, to: text) {
-        case .failure(let f):
-            report.warnings.append("\(Vault.vocabFile) not changed: \(f.message)")
-        case .success(let updated):
-            do {
-                if updated != text { try replaceAtomically(vocabURL, with: Data(updated.utf8)) }
-                report.vocabChanged = changes.count
-            } catch {
-                report.warnings.append("\(Vault.vocabFile) not changed: \(error.localizedDescription)")
-            }
+        do {
+            if !changes.isEmpty { try update(root.appendingPathComponent(Vault.vocabFile).resolvingSymlinksInPath(), with: changes) }
+            report.vocabChanged = changes.count
+        } catch {
+            report.warnings.append("\(Vault.vocabFile) not changed: \(error.localizedDescription)")
         }
         return report
+    }
+
+    /// Reads 單字.md right before changing it, then puts the new version in its place.
+    private static func update(_ url: URL, with changes: [VocabEditor.Change]) throws {
+        guard let data = try? Data(contentsOf: url) else { throw NoteFailure(message: "could not read it") }
+        guard let text = String(data: data, encoding: .utf8) else { throw NoteFailure(message: "it is not valid UTF-8") }
+        let updated = try VocabEditor.apply(changes, to: text).get()
+        if updated != text { try replaceAtomically(url, with: Data(updated.utf8)) }
     }
 
     /// Opens the file with O_APPEND (creating it if missing), so every write lands at the true end even when

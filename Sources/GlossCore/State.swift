@@ -22,21 +22,12 @@ public struct DailyStats: Codable, Equatable, Sendable {
         self.extraNew = extraNew
     }
 
-    public var accuracy: Double { answered == 0 ? 0 : Double(correct) / Double(answered) }
-
-    private enum CodingKeys: String, CodingKey {
-        case answered, correct, newIntroduced, practiced, practiceCorrect, extraNew
-    }
-
     /// Older state files have only the first three fields; the rest default to 0.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        answered = try c.decodeIfPresent(Int.self, forKey: .answered) ?? 0
-        correct = try c.decodeIfPresent(Int.self, forKey: .correct) ?? 0
-        newIntroduced = try c.decodeIfPresent(Int.self, forKey: .newIntroduced) ?? 0
-        practiced = try c.decodeIfPresent(Int.self, forKey: .practiced) ?? 0
-        practiceCorrect = try c.decodeIfPresent(Int.self, forKey: .practiceCorrect) ?? 0
-        extraNew = try c.decodeIfPresent(Int.self, forKey: .extraNew) ?? 0
+        func number(_ key: CodingKeys) throws -> Int { try c.decodeIfPresent(Int.self, forKey: key) ?? 0 }
+        self.init(answered: try number(.answered), correct: try number(.correct), newIntroduced: try number(.newIntroduced),
+                  practiced: try number(.practiced), practiceCorrect: try number(.practiceCorrect), extraNew: try number(.extraNew))
     }
 }
 
@@ -50,37 +41,42 @@ public struct GlossState: Codable, Equatable, Sendable {
     public func stats(for day: Day) -> DailyStats { daily[day.iso] ?? DailyStats() }
 }
 
-/// Reads and writes `~/Library/Application Support/Gloss/state.json`.
-public struct StateStore: Sendable {
-    public let url: URL
+/// A JSON file in `~/Library/Application Support/Gloss`.
+public protocol JSONStore: Sendable {
+    associatedtype Value: Codable
+    static var fileName: String { get }
+    /// What `load` gives when there is no file, or it cannot be read.
+    static var empty: Value { get }
+    var url: URL { get }
+    init(url: URL)
+}
 
-    public init(url: URL) { self.url = url }
-
-    public static var defaultURL: URL {
+extension JSONStore {
+    /// The store in Gloss's own folder.
+    public static var standard: Self {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("Gloss", isDirectory: true).appendingPathComponent("state.json")
+        return Self(url: base.appendingPathComponent("Gloss", isDirectory: true).appendingPathComponent(fileName))
     }
 
-    public func load() -> GlossState {
-        guard let data = try? Data(contentsOf: url) else { return GlossState() }
-        return (try? Self.decoder.decode(GlossState.self, from: data)) ?? GlossState()
+    public func load() -> Value {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode(Value.self, from: Data(contentsOf: url))) ?? Self.empty
     }
 
-    public func save(_ state: GlossState) throws {
+    public func save(_ value: Value) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try Self.encoder.encode(state)
-        try data.write(to: url, options: .atomic)
+        try encoder.encode(value).write(to: url, options: .atomic)
     }
+}
 
-    static let encoder: JSONEncoder = {
-        let e = JSONEncoder()
-        e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        e.dateEncodingStrategy = .iso8601
-        return e
-    }()
-    static let decoder: JSONDecoder = {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .iso8601
-        return d
-    }()
+/// The saved progress.
+public struct StateStore: JSONStore {
+    public static let fileName = "state.json"
+    public static let empty = GlossState()
+    public let url: URL
+    public init(url: URL) { self.url = url }
 }

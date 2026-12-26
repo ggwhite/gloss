@@ -116,35 +116,33 @@ struct WordsView: View {
 
     private func filtered(_ all: [WordInfo]) -> [WordInfo] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let list = all.filter { info in
-            (deck == nil || info.entry.deck == deck) &&
-            (q.isEmpty || info.entry.word.lowercased().contains(q) || info.meaning.lowercased().contains(q)
-             || info.example.lowercased().contains(q) || info.hint.lowercased().contains(q))
-        }
+        let list = all.filter { (deck == nil || $0.entry.deck == deck) && (q.isEmpty || $0.searchText.contains(q)) }
         switch sort {
         case .az:
-            return list.sorted { $0.entry.word.lowercased() < $1.entry.word.lowercased() }
+            return sorted(list) { $0.entry.word.lowercased() } by: { $0 < $1 }
         case .mostMissed:
-            return list.sorted { $0.entry.count != $1.entry.count ? $0.entry.count > $1.entry.count : $0.entry.word < $1.entry.word }
+            return sorted(list) { (-$0.entry.count, $0.entry.word) } by: { $0 < $1 }
         case .needsPractice:
             // Due first, then by box (new and box 1 first), then most missed.
-            func rank(_ i: WordInfo) -> (Int, Int, Int) {
-                let s = model.state.cards[i.entry.word]
-                let due = model.scheduler.isDue(s, now: model.now()) ? 0 : 1
-                return (due, s?.box ?? 0, -i.entry.count)
-            }
-            return list.sorted { a, b in
-                let ra = rank(a), rb = rank(b)
-                return ra != rb ? ra < rb : a.entry.word < b.entry.word
-            }
+            return sorted(list) { info in
+                let state = model.state.cards[info.entry.word]
+                return (isDue(state) ? 0 : 1, state?.box ?? 0, -info.entry.count, info.entry.word)
+            } by: { $0 < $1 }
         }
     }
+
+    /// Sorts by a key that is worked out once for each word.
+    private func sorted<Key>(_ list: [WordInfo], key: (WordInfo) -> Key, by less: (Key, Key) -> Bool) -> [WordInfo] {
+        list.map { (key($0), $0) }.sorted { less($0.0, $1.0) }.map(\.1)
+    }
+
+    private func isDue(_ state: CardState?) -> Bool { model.scheduler.isDue(state, now: model.now()) }
 
     // MARK: Row
 
     private func status(_ info: WordInfo) -> (String, Color) {
         guard let s = model.state.cards[info.entry.word] else { return ("New", Theme.link) }
-        if model.scheduler.isDue(s, now: model.now()) { return ("Due", Theme.bad) }
+        if isDue(s) { return ("Due", Theme.bad) }
         return ("Box \(s.box)", s.box >= 4 ? Theme.good : Theme.violet)
     }
 

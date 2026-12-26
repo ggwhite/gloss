@@ -13,7 +13,11 @@ public struct Day: Hashable, Comparable, Codable, Sendable, CustomStringConverti
 
     public init(_ date: Date, calendar: Calendar) {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
-        iso = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        func padded(_ n: Int?, _ width: Int) -> String {
+            let digits = String(n ?? 0)
+            return String(repeating: "0", count: max(width - digits.count, 0)) + digits
+        }
+        iso = "\(padded(c.year, 4))-\(padded(c.month, 2))-\(padded(c.day, 2))"
     }
 
     public func adding(days: Int, calendar: Calendar) -> Day {

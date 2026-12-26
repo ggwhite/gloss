@@ -14,29 +14,18 @@ public struct WordNote: Codable, Equatable, Sendable {
     }
 }
 
-/// `~/Library/Application Support/Gloss/word-notes.json`, keyed by the word in lower case.
-public struct WordNoteStore: Sendable {
+/// Notes keyed by the word in lower case.
+public struct WordNoteStore: JSONStore {
+    public static let fileName = "word-notes.json"
+    public static let empty: [String: WordNote] = [:]
     public let url: URL
     public init(url: URL) { self.url = url }
-
-    public static var defaultURL: URL {
-        StateStore.defaultURL.deletingLastPathComponent().appendingPathComponent("word-notes.json")
-    }
-
-    public func load() -> [String: WordNote] {
-        guard let data = try? Data(contentsOf: url) else { return [:] }
-        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
-        return (try? d.decode([String: WordNote].self, from: data)) ?? [:]
-    }
 
     /// Adds or replaces notes; returns everything stored.
     @discardableResult
     public func merge(_ notes: [String: WordNote]) throws -> [String: WordNote] {
-        var all = load()
-        for (k, v) in notes { all[k.lowercased()] = v }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601
-        try e.encode(all).write(to: url, options: .atomic)
+        let all = load().merging(notes.map { ($0.key.lowercased(), $0.value) }) { $1 }
+        try save(all)
         return all
     }
 }
@@ -46,7 +35,17 @@ public struct WordInfo: Equatable, Sendable, Identifiable {
     public var entry: VocabEntry
     public var meaning: String
     public var example: String
+    /// Every text of the word in lower case, for the search field.
+    public var searchText: String
     public var id: String { entry.word.lowercased() }
+
+    init(entry: VocabEntry, meaning: String, example: String) {
+        self.entry = entry
+        self.meaning = meaning
+        self.example = example
+        searchText = ""
+        searchText = [entry.word, meaning, example, hint].joined(separator: "\n").lowercased()
+    }
 
     /// The memory hint of a 拼字 / 用字 row (the 問過的字 hint is its example).
     public var hint: String { entry.deck == .asked ? "" : entry.hint }
@@ -78,24 +77,18 @@ public enum ExampleBatch {
         """
     }
 
-    struct Reply: Decodable {
+    private struct Reply: Decodable {
         struct Item: Decodable { var word: String; var meaning_zh: String?; var example: String? }
         var items: [Item]
     }
 
     /// Notes for the asked words only (keyed in lower case); anything else in the reply is ignored.
     public static func parse(_ output: String, asked: [String], now: Date = Date()) throws -> [String: WordNote] {
-        guard let s = output.firstIndex(of: "{"), let e = output.lastIndex(of: "}"), s < e else { throw FixParseError.noJSON }
-        let reply: Reply
-        do {
-            reply = try JSONDecoder().decode(Reply.self, from: Data(String(output[s...e]).utf8))
-        } catch {
-            throw FixParseError.invalid(String(describing: error))
-        }
+        let reply: Reply = try ClaudeReply.decode(output)
         let wanted = Set(asked.map { $0.lowercased() })
         var out: [String: WordNote] = [:]
         for item in reply.items {
-            let key = item.word.trimmingCharacters(in: .whitespaces).lowercased()
+            let key = item.word.trimmed.lowercased()
             let example = Markdown.collapseWhitespace(item.example ?? "")
             guard wanted.contains(key), !example.isEmpty else { continue }
             out[key] = WordNote(meaning: Markdown.collapseWhitespace(item.meaning_zh ?? ""), example: example, updated: now)

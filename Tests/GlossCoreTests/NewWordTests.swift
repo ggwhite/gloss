@@ -50,6 +50,9 @@ final class NewWordTests: XCTestCase {
     func testRefusesDuplicatesAndOddTables() {
         XCTAssertEqual(AskedTable.add(word: "ZELQUIN", meaning: "x", example: "", to: note), .failure(.alreadyThere))
         XCTAssertEqual(AskedTable.add(word: "a", meaning: "b", example: "", to: "# none\n"), .failure(.noSection))
+        // A table with no words yet gets its first row.
+        let empty = "## 問過的字\n\n| 字 | 中文 | 例句 |\n|---|---|---|\n"
+        XCTAssertEqual(AskedTable.add(word: "a", meaning: "b", example: "c", to: empty), .success(empty + "| a | b | c |\n"))
         let odd = "## 問過的字\n\n| 字 | 意思 |\n|---|---|\n| a | b |\n"
         XCTAssertEqual(AskedTable.add(word: "c", meaning: "d", example: "", to: odd), .failure(.unexpectedColumns(["字", "意思"])))
     }
