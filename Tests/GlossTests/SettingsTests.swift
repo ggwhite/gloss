@@ -4,12 +4,7 @@ import XCTest
 
 @MainActor
 final class SettingsTests: XCTestCase {
-    private let suite = "gloss-tests-\(UUID().uuidString)"
-    private lazy var defaults = UserDefaults(suiteName: suite)!
-
-    override func tearDown() async throws {
-        UserDefaults.standard.removePersistentDomain(forName: suite)
-    }
+    private let defaults = MemoryDefaults()
 
     func testDefaultsAreUsedUntilAValueIsSaved() {
         let settings = AppSettings(defaults: defaults)
@@ -44,4 +39,11 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(changes, 1)
         watch.cancel()
     }
+}
+
+/// Keeps settings in memory: a real suite would leave a file in ~/Library/Preferences after each run.
+private final class MemoryDefaults: UserDefaults {
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
 }
