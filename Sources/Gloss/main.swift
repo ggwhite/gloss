@@ -7,24 +7,25 @@ func value(after flag: String) -> String? {
     return arguments[i + 1]
 }
 
-if arguments.contains("--fill-examples") {
-    MainActor.assumeIsolated { Harness.runFillExamples() }
-} else if arguments.contains("--claude-check") {
-    let model = value(after: "--claude-check").flatMap { $0.hasPrefix("--") ? nil : $0 } ?? "haiku"
-    MainActor.assumeIsolated { Harness.runClaudeCheck(model: model) }
-} else if arguments.contains("--cpu-check") {
-    MainActor.assumeIsolated { Harness.runCpuCheck() }
-} else if let folder = value(after: "--record"), let scene = value(after: "--scene") {
-    MainActor.assumeIsolated { Recorder.run(folder: folder, scene: scene) }
-} else if let path = value(after: "--render-icon") {
-    exit(MainActor.assumeIsolated { IconRenderer.run(to: path) })
-} else if let path = value(after: "--screenshot") {
-    MainActor.assumeIsolated { Harness.runScreenshot(to: path) }
-} else if let path = value(after: "--self-test") {
-    MainActor.assumeIsolated { Harness.runSelfTest(to: path) }
-} else {
-    if let path = value(after: "--inspect-popover") {
-        MainActor.assumeIsolated { PopoverInspector.outputPath = path }
+MainActor.assumeIsolated {
+    if arguments.contains("--fill-examples") {
+        Harness.run { await Harness.fillExamples() }
+    } else if arguments.contains("--claude-check") {
+        let model = value(after: "--claude-check").flatMap { $0.hasPrefix("--") ? nil : $0 } ?? "haiku"
+        Harness.run { await Harness.claudeCheck(model: model) }
+    } else if arguments.contains("--cpu-check") {
+        Harness.run { await SelfTest.runCPUCheck() }
+    } else if let folder = value(after: "--record"), let scene = value(after: "--scene") {
+        Harness.run { await Recorder.run(folder: folder, scene: scene) }
+    } else if let path = value(after: "--render-icon") {
+        exit(IconRenderer.run(to: path))
+    } else if let path = value(after: "--screenshot") {
+        let page = value(after: "--page").flatMap(Page.init), height = value(after: "--height").flatMap(Double.init)
+        Harness.run { await Harness.screenshot(to: path, page: page, height: height ?? 760) }
+    } else if let path = value(after: "--self-test") {
+        Harness.run { await SelfTest.run(to: path) }
+    } else {
+        PopoverInspector.outputPath = value(after: "--inspect-popover")
+        GlossApp.main()
     }
-    GlossApp.main()
 }
